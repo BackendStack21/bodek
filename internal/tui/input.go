@@ -314,6 +314,9 @@ func keyMsgFromCode(key, mod int) (tea.KeyMsg, bool) {
 	if key >= 'a' && key <= 'z' && shift && !ctrl && !alt {
 		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{rune(key - 'a' + 'A')}}, true
 	}
+	if key >= 'A' && key <= 'Z' && shift && !ctrl && !alt {
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{rune(key)}}, true
+	}
 	// Unmodified CSI-u printable (some hosts encode plain keys too): pass
 	// the rune through so typing never silently dies on a conforming host.
 	if key >= 32 && key < 127 && !shift && !ctrl && !alt {

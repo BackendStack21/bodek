@@ -94,8 +94,8 @@ func (m *Model) ingestWireBatch(events []client.Event) (tea.Model, tea.Cmd) {
 		pm.rearmRenderFlush(),
 		pm.noticeSweep(),
 		pm.approvalSweep(),
-		pm.sendQueued(),
 		pm.planFollowup(),
+		pm.sendQueued(),
 		pm.flushKicks(),
 		tea.Batch(pm.batchCarry...),
 	)
@@ -686,19 +686,24 @@ func (m *Model) handleEvent(ev client.Event) (tea.Model, tea.Cmd) {
 	if m.inBatch {
 		if stream {
 			_ = m.queueRender() // flag only; rearmRenderFlush arms the one flush
-			m.batchCarry = append(m.batchCarry, m.flushKicks())
 			return m, nil
 		}
 		m.refresh()
-		m.batchCarry = append(m.batchCarry, m.sendQueued(), m.planFollowup(), attn, m.flushKicks())
+		// Queue pop, plan followups, and tab kicks run ONCE at the end of
+		// ingestWireBatch so bursts coalesce and a mid-batch done followed by
+		// EventDisconnected or a wake session frame never drains prematurely.
+		if attn != nil {
+			m.batchCarry = append(m.batchCarry, attn)
+		}
 		return m, nil
 	}
 	if stream {
 		return m, tea.Batch(listen(m.events), m.noticeSweep(), m.approvalSweep(), m.queueRender(), m.flushKicks())
 	}
 	m.refresh()
-	// A turn that just ended (done / error) drains the next queued prompt.
-	return m, tea.Batch(listen(m.events), m.noticeSweep(), m.approvalSweep(), m.sendQueued(), m.planFollowup(), attn, m.flushKicks())
+	// Evaluate planFollowup before sendQueued so a turn-end dirty plan sees
+	// !m.busy before a queued prompt starts the next turn.
+	return m, tea.Batch(listen(m.events), m.noticeSweep(), m.approvalSweep(), m.planFollowup(), m.sendQueued(), attn, m.flushKicks())
 }
 
 // flushKicks drains the pending open-tab refresh flags into ONE fetch per

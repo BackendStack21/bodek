@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -319,12 +320,14 @@ type Model struct {
 	popover      bool // cockpit overlay (h): server/link/budget/session consolidation
 
 	// Sessions panel state: server-side search plus paged "load more".
-	sessQuery   string        // applied search text (server-side substring match)
-	sessHasMore bool          // last page was full — more may follow
-	panelEdit   panelEditMode // text-entry submode while a panel is open
-	panelDraft  string        // the text being edited (search query / rename)
-	confirm     confirmKind   // armed destructive action: y fires, any other key disarms
-	stopTarget  string        // task_id armed by confirmStopAgent
+	sessQuery    string        // applied search text (server-side substring match)
+	sessHasMore  bool          // last page was full — more may follow
+	panelEdit    panelEditMode // text-entry submode while a panel is open
+	panelDraft   string        // the text being edited (search query / rename)
+	runApprRunID string        // run ID locked in while panelEditRunApprove is open
+	runApprID    string        // approval ID locked in while panelEditRunApprove is open
+	confirm      confirmKind   // armed destructive action: y fires, any other key disarms
+	stopTarget   string        // task_id armed by confirmStopAgent
 
 	agentsReg         []client.SubagentEntry // agents tab: sub-agent registry snapshot
 	agentsSeq         int                    // agents-tab poll generation; stale ticks drop
@@ -435,30 +438,31 @@ type Model struct {
 	canvasFG, canvasBG string // cached paintCanvas probe colors for the active theme
 	canvasSGRValid     bool   // canvasFG/BG populated; cleared on theme switch
 
-	convPrefix       string          // joined finalized prefix (assembled from msgBlocks)
-	convPrefixLines  int             // lineCount(convPrefix), cached so refresh skips re-measuring
-	convPrefixRefs   []stepRef       // step header line index for the cached prefix
-	convPrefixTurn   []stepRef       // turn-head line index for the cached prefix (stepIdx -1)
-	convPrefixMsgs   []stepRef       // per-message first-line index for the cached prefix
-	convCount        int             // messages the prefix covers (-1 = wholesale invalid)
-	msgBlocks        []msgBlockCache // per-message render cache for the finalized prefix
-	tailClockPending bool            // coalesced live step-clock refresh scheduled
-	tailClockSeq     int
-	stepLineIndex    []stepRef // full transcript step index for mouse hit-testing
-	turnLineIndex    []stepRef // full transcript turn-head index (stepIdx -1) for jump/collapse
-	replyLineIndex   []stepRef // answer-card ranges (stepIdx replyCardIdx) for click-to-copy
-	msgLineIndex     []stepRef // full transcript per-message first-line index for find jumps
-	copyFlashUntil   time.Time // footer ✓ Copied dwell; zero when idle
-	copyFlashSeq     int       // drops stale expire ticks after a re-copy
-	vpContent        string    // the transcript as handed to the viewport
-	vpLines          []string  // vpContent split into rows, built on demand (selection, links)
-	sel              selection // mouse text selection (selection.go)
-	press            mousePress
-	lastClick        clickMark
-	selScrollSeq     int         // drops stale edge-scroll ticks
-	selScrolling     bool        // an edge-scroll tick is pending
-	link             *linkPrompt // open-link confirmation window (links.go)
-	find             findState   // transcript search bar (alt+f)
+	convPrefix        string          // joined finalized prefix (assembled from msgBlocks)
+	convPrefixLines   int             // lineCount(convPrefix), cached so refresh skips re-measuring
+	convPrefixRefs    []stepRef       // step header line index for the cached prefix
+	convPrefixTurn    []stepRef       // turn-head line index for the cached prefix (stepIdx -1)
+	convPrefixReplies []stepRef       // answer-card range index for the cached prefix
+	convPrefixMsgs    []stepRef       // per-message first-line index for the cached prefix
+	convCount         int             // messages the prefix covers (-1 = wholesale invalid)
+	msgBlocks         []msgBlockCache // per-message render cache for the finalized prefix
+	tailClockPending  bool            // coalesced live step-clock refresh scheduled
+	tailClockSeq      int
+	stepLineIndex     []stepRef // full transcript step index for mouse hit-testing
+	turnLineIndex     []stepRef // full transcript turn-head index (stepIdx -1) for jump/collapse
+	replyLineIndex    []stepRef // answer-card ranges (stepIdx replyCardIdx) for click-to-copy
+	msgLineIndex      []stepRef // full transcript per-message first-line index for find jumps
+	copyFlashUntil    time.Time // footer ✓ Copied dwell; zero when idle
+	copyFlashSeq      int       // drops stale expire ticks after a re-copy
+	vpContent         string    // the transcript as handed to the viewport
+	vpLines           []string  // vpContent split into rows, built on demand (selection, links)
+	sel               selection // mouse text selection (selection.go)
+	press             mousePress
+	lastClick         clickMark
+	selScrollSeq      int         // drops stale edge-scroll ticks
+	selScrolling      bool        // an edge-scroll tick is pending
+	link              *linkPrompt // open-link confirmation window (links.go)
+	find              findState   // transcript search bar (alt+f)
 
 	renderPending bool // a coalesced streaming render is scheduled
 	renderSeq     int  // bumped per scheduled flush, to drop stale ticks
@@ -1258,6 +1262,9 @@ func (m *Model) clearConversation() tea.Cmd {
 	m.curIdx = -1
 	m.resetMsgBlocks()
 	m.convPrefixRefs = nil
+	m.convPrefixTurn = nil
+	m.convPrefixReplies = nil
+	m.convPrefixMsgs = nil
 	m.find = findState{} // nothing left to search
 	m.copyMark = copySpan{}
 	m.stepLineIndex = nil
@@ -1386,13 +1393,169 @@ func (m *Model) fetchLimits() tea.Cmd {
 // render runs content through glamour; falls back to raw text on error.
 func (m *Model) render(content string) string {
 	if m.glam == nil || strings.TrimSpace(content) == "" {
-		return content
+		return sanitize(content)
 	}
 	out, err := m.glam.Render(content)
 	if err != nil {
-		return content
+		return sanitize(content)
 	}
-	return strings.TrimRight(out, "\n")
+	return strings.TrimRight(sanitizeGlamourOutput(out), "\n")
+}
+
+// maxSGRParamLen caps the byte length of an SGR parameter list preserved from
+// glamour output (a truecolor fg+bg+attrs sequence is ~40 bytes).
+const maxSGRParamLen = 64
+
+// sanitizeGlamourOutput scrubs terminal-hostile sequences that glamour's HTML
+// entity unescaping can re-introduce from printable numeric entities (such as
+// &#27;, &#x1b;, &#7;, &#13;, &#x9d;, &#x202e;). Only allowlisted SGR styling
+// sequences produced by glamour survive; every other escape sequence (including
+// SGR conceal/blink/reverse and empty resets) and every control/invisible rune
+// (other than \n and \t) is dropped.
+func sanitizeGlamourOutput(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b {
+			if end, keep := consumeEscSeq(s, i); end > i {
+				if keep {
+					b.WriteString(s[i:end])
+				}
+				i = end
+				continue
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		if !needsSanitize(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func consumeEscSeq(s string, i int) (end int, keep bool) {
+	n := len(s)
+	if i+1 >= n {
+		return n, false
+	}
+	switch s[i+1] {
+	case '[': // CSI: ESC [ params(0x30-0x3f) intermediates(0x20-0x2f) final(0x40-0x7e)
+		j := i + 2
+		for j < n && s[j] >= 0x30 && s[j] <= 0x3f {
+			j++
+		}
+		paramEnd := j
+		hasInter := false
+		for j < n && s[j] >= 0x20 && s[j] <= 0x2f {
+			hasInter = true
+			j++
+		}
+		if j < n && s[j] >= 0x40 && s[j] <= 0x7e {
+			return j + 1, !hasInter && s[j] == 'm' && isSafeSGR(s[i+2:paramEnd])
+		}
+		return j, false
+	case ']': // OSC: terminated by BEL, ESC \, or C1 ST (U+009C)
+		return consumeStringSeq(s, i+2, true), false
+	case 'P', 'X', '^', '_': // DCS, SOS, PM, APC: terminated by ST
+		return consumeStringSeq(s, i+2, false), false
+	default:
+		// 2-byte or nF escape sequence: ESC intermediates(0x20-0x2f)* final(0x30-0x7e)
+		j := i + 1
+		for j < n && s[j] >= 0x20 && s[j] <= 0x2f {
+			j++
+		}
+		if j < n && s[j] >= 0x30 && s[j] <= 0x7e {
+			return j + 1, false
+		}
+		return i + 1, false
+	}
+}
+
+func isSafeSGR(params string) bool {
+	if len(params) == 0 || len(params) > maxSGRParamLen {
+		return false
+	}
+	parts := strings.Split(params, ";")
+	for i := 0; i < len(parts); i++ {
+		if parts[i] == "" {
+			return false
+		}
+		code, err := strconv.Atoi(parts[i])
+		if err != nil || code < 0 {
+			return false
+		}
+		switch {
+		case code == 0, code == 1, code == 2, code == 3, code == 4, code == 9,
+			code == 22, code == 23, code == 24, code == 29,
+			(code >= 30 && code <= 37), code == 39,
+			(code >= 40 && code <= 47), code == 49,
+			(code >= 90 && code <= 97), (code >= 100 && code <= 107):
+		case code == 38 || code == 48:
+			if i+1 >= len(parts) {
+				return false
+			}
+			mode, err := strconv.Atoi(parts[i+1])
+			if err != nil {
+				return false
+			}
+			switch mode {
+			case 5:
+				if i+2 >= len(parts) {
+					return false
+				}
+				v, err := strconv.Atoi(parts[i+2])
+				if err != nil || v < 0 || v > 255 {
+					return false
+				}
+				i += 2
+			case 2:
+				if i+4 >= len(parts) {
+					return false
+				}
+				for k := 2; k <= 4; k++ {
+					v, err := strconv.Atoi(parts[i+k])
+					if err != nil || v < 0 || v > 255 {
+						return false
+					}
+				}
+				i += 4
+			default:
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func consumeStringSeq(s string, j int, allowBEL bool) int {
+	n := len(s)
+	for j < n {
+		if allowBEL && s[j] == 0x07 {
+			return j + 1
+		}
+		if s[j] == 0x1b {
+			if j+1 < n && s[j+1] == '\\' {
+				return j + 2
+			}
+			// ECMA-48 abort: an unterminated string sequence stops before the
+			// next ESC so glamour's closing SGR reset and subsequent spans are
+			// never swallowed.
+			return j
+		}
+		if s[j] == 0xc2 && j+1 < n && s[j+1] == 0x9c {
+			return j + 2
+		}
+		if s[j] == 0x9c {
+			return j + 1
+		}
+		j++
+	}
+	return n
 }
 
 func (m *Model) resize(w, h int) tea.Cmd {

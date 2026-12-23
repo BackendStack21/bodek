@@ -287,8 +287,9 @@ type Client struct {
 	// done is closed by Close. Every Events send selects on it: when a
 	// reconnect abandons a full Events channel, readLoop must exit instead of
 	// parking forever on a send nobody will ever receive.
-	done      chan struct{}
-	closeOnce sync.Once
+	done       chan struct{}
+	closeOnce  sync.Once
+	closeGrace time.Duration // snapshotted at Dial time so readLoop never races test overrides
 }
 
 // Dial connects to an odek serve WebSocket. wsURL is the ws:// endpoint,
@@ -321,8 +322,9 @@ func Dial(wsURL, origin, baseURL, token string) (*Client, error) {
 		// exports) legitimately take longer than interactive REST calls; a
 		// dedicated 30s client serves them so the 3s interactive budget does
 		// not cut their body reads.
-		slowHTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
-		done:     make(chan struct{}),
+		slowHTTP:   &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
+		done:       make(chan struct{}),
+		closeGrace: closeGrace,
 	}
 	go c.readLoop()
 	return c, nil
@@ -426,7 +428,12 @@ var thinkingIdleFlush = 50 * time.Millisecond
 
 func (c *Client) readLoop() {
 	defer close(c.Events)
-	defer func() { _ = c.conn.Close() }() // release the fd even when the sender never closes (reconnect swap)
+	defer func() {
+		// Shorten the write deadline before Close so a half-open socket with a
+		// stalled WriteClose cannot block readLoop cleanup for writeTimeout.
+		_ = c.conn.SetWriteDeadline(time.Now().Add(c.grace()))
+		_ = c.conn.Close()
+	}() // release the fd even when the sender never closes (reconnect swap)
 	var (
 		mu      sync.Mutex // guards pending/n/closed and orders every emit
 		pending *Event
@@ -700,8 +707,15 @@ func (c *Client) Close() error {
 	if c.conn == nil {
 		return nil
 	}
-	_ = c.conn.SetWriteDeadline(time.Now().Add(closeGrace)) // applies to a pending write too
+	_ = c.conn.SetWriteDeadline(time.Now().Add(c.grace())) // applies to a pending write too
 	return c.conn.Close()
+}
+
+func (c *Client) grace() time.Duration {
+	if c.closeGrace > 0 {
+		return c.closeGrace
+	}
+	return closeGrace
 }
 
 // emit delivers ev to Events unless the client is closed. A send to an

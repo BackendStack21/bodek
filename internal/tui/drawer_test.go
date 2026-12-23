@@ -30,11 +30,17 @@ func TestDrawerRunsTab(t *testing.T) {
 		}
 	}
 
-	// A/D/T answer the highlighted run's pending approval; a deny flows to
-	// the remote bridge and refreshes the list.
+	// a/A, d/D, t/T answer the highlighted run's pending approval; a deny flows
+	// to the remote bridge and refreshes the list.
 	_, cmd := m.Update(key("d"))
+	if cmd == nil {
+		t.Fatal("lowercase d did not answer pending approval")
+	}
+	_, cmd = m.Update(exec(cmd))
+	if cmd == nil {
+		t.Fatal("runActionMsg did not trigger runs refetch")
+	}
 	m.Update(exec(cmd))
-	m.Update(exec(nil)) // runActionMsg → refetch
 	if len(m.runs) != 2 {
 		t.Errorf("runs refresh lost entries: %d", len(m.runs))
 	}

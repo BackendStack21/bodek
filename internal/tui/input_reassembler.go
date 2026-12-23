@@ -552,6 +552,8 @@ func escapeLen(tail []byte) (int, bool) {
 			case ch >= 0x30 && ch <= 0x3f, ch >= 0x20 && ch <= 0x2f: // parameter / intermediate
 			case ch >= 0x40 && ch <= 0x7e: // final byte — sequence complete
 				return j + 1, true
+			case ch == 0x1b: // new ESC aborts malformed CSI; do not swallow it
+				return j, true
 			default: // malformed: nothing further can complete it
 				return j + 1, true
 			}
@@ -561,12 +563,13 @@ func escapeLen(tail []byte) (int, bool) {
 		if len(tail) < 3 {
 			return 0, false
 		}
+		if tail[2] == 0x1b {
+			return 2, true
+		}
 		return 3, true
 	case c == ']', c == 'P', c == 'X', c == '^', c == '_': // string sequences
-		if len(tail) > stringSeqCap {
-			return 0, true // broken producer: release rather than hold forever
-		}
-		for j := 2; j < len(tail); j++ {
+		limit := min(len(tail), stringSeqCap)
+		for j := 2; j < limit; j++ {
 			if tail[j] == 0x07 { // BEL
 				return j + 1, true
 			}
@@ -574,12 +577,20 @@ func escapeLen(tail []byte) (int, bool) {
 				return j + 2, true
 			}
 		}
+		if len(tail) > stringSeqCap {
+			return 0, true // broken producer: release rather than hold forever
+		}
 		return 0, false
 	case c >= 0x20 && c <= 0x2f: // ESC + intermediate, one byte to follow
 		if len(tail) < 3 {
 			return 0, false
 		}
+		if tail[2] == 0x1b {
+			return 2, true
+		}
 		return 3, true
+	case c == 0x1b: // bare ESC followed by another ESC — keep the second intact
+		return 1, true
 	default: // two-byte escape (ESC 7, ESC M, …)
 		return 2, true
 	}
@@ -670,13 +681,23 @@ func cutBeforeSequence(b []byte, n int) int {
 	if n <= 1 || n >= len(b) {
 		return 0
 	}
-	i := bytes.LastIndexByte(b[:n], 0x1b)
-	if i <= 0 {
-		return 0
-	}
-	length, complete := escapeLen(b[i:])
-	if !complete || i+length > n {
-		return i
+	for i := 0; i < n; {
+		if b[i] != 0x1b {
+			i++
+			continue
+		}
+		length, complete := escapeLen(b[i:])
+		if !complete || i+length > n {
+			if i == 0 {
+				return 0
+			}
+			return i
+		}
+		if length <= 0 {
+			i++
+			continue
+		}
+		i += length
 	}
 	return 0
 }

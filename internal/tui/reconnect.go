@@ -83,6 +83,7 @@ func (m *Model) handleReconnect(msg reconnectMsg) (tea.Model, tea.Cmd) {
 			m.freshStart = false
 			note = m.transientNoteCmd("fresh session — your next prompt starts a new conversation")
 		}
+		m.relayout()
 		m.refresh()
 		return m, tea.Batch(listen(m.events), m.adoptSession(), m.sendQueued(), note)
 	}

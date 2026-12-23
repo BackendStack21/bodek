@@ -109,7 +109,19 @@ func (m *Model) attachSubState(i int, ev client.Event) bool {
 		s := &msg.steps[j]
 		card := s.card(ev.TaskID)
 		if card == nil {
-			card = &agentCard{taskID: ev.TaskID, idx: ev.TaskIdx, status: "running", seen: time.Now()}
+			idx := ev.TaskIdx
+			if idx < 0 {
+				// Pick a unique non-negative slot past both the manifest and
+				// existing cards so we never collide with focusedIdx() == -1
+				// or duplicate an existing chip's idx.
+				idx = len(s.manifest)
+				for _, a := range s.agents {
+					if a.idx >= idx {
+						idx = a.idx + 1
+					}
+				}
+			}
+			card = &agentCard{taskID: ev.TaskID, idx: idx, status: "running", seen: time.Now()}
 			// Seed identity from the delegate manifest (the pre-v2 fallback):
 			// goals/profiles/risk ride the parent's tool_call arg, never the
 			// old wire frames. Newer frames overwrite with effective values.

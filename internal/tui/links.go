@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	osexec "os/exec"
@@ -319,7 +320,7 @@ func (m *Model) openLinkPrompt(u string, unsure bool) {
 		if pu.User != nil {
 			p.warn = append(p.warn, "sign-in name before the host — check the host")
 		}
-		if strings.Contains(host, "xn--") || strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
+		if strings.Contains(strings.ToLower(host), "xn--") || strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
 			p.warn = append(p.warn, "host uses lookalike-prone characters")
 		}
 		if ipHost(host) {
@@ -334,12 +335,20 @@ func (m *Model) openLinkPrompt(u string, unsure bool) {
 }
 
 // ipHost reports a host that is an address, not a name — including the
-// bare-number forms browsers still resolve (127.1, 2130706433, 0x7f000001).
+// bare-number forms browsers still resolve (127.1, 2130706433, 0x7f000001),
+// trailing-dot IPv4 addresses, and IPv6 literals with zone identifiers.
 func ipHost(host string) bool {
-	if net.ParseIP(host) != nil {
+	h := strings.TrimSuffix(host, ".")
+	if h == "" {
+		return false
+	}
+	if _, err := netip.ParseAddr(h); err == nil {
 		return true
 	}
-	for _, label := range strings.Split(host, ".") {
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	for _, label := range strings.Split(h, ".") {
 		if _, err := strconv.ParseUint(label, 0, 64); err != nil {
 			return false
 		}
@@ -482,9 +491,14 @@ func (m *Model) linkDialog() string {
 			break
 		}
 	}
+	// The whole target, wrapped by cells. Compute before spending optional
+	// title/spacer rows so a tight terminal never hides 100% of the URL
+	// while still offering ⏎ open.
+	visURL := visibleInvocation(l.url)
+	urlRows := strings.Split(ansi.Hardwrap(visURL, inner, true), "\n")
 	room := m.height - 2 - len(must) - 1 // rows left once the essentials are in
 	var rows []string
-	if room > 1 {
+	if room > 2 || (room > 1 && len(urlRows) <= 1) {
 		rows = append(rows, th.acTitle.Render("open link?"))
 		room--
 	}
@@ -498,17 +512,20 @@ func (m *Model) linkDialog() string {
 	} else {
 		reason = "" // the ⏎ hint already says copy
 	}
-	// The whole target, wrapped by cells. A terminal too short for all of
-	// it keeps the head and says how much is hidden — never a silent cut.
-	urlRows := strings.Split(ansi.Hardwrap(visibleInvocation(l.url), inner, true), "\n")
+	// A terminal too short for all of the target keeps the head and marks
+	// the truncation — never zero characters of the URL, never a silent cut.
 	if room < 1 {
 		urlRows = nil
 	} else if len(urlRows) > room {
-		hidden := 0
-		for _, r := range urlRows[room-1:] {
-			hidden += ansi.StringWidth(r)
+		if room == 1 {
+			urlRows = []string{truncate(visURL, inner)}
+		} else {
+			hidden := 0
+			for _, r := range urlRows[room-1:] {
+				hidden += ansi.StringWidth(r)
+			}
+			urlRows = append(urlRows[:room-1], truncate(fmt.Sprintf("… +%d more · c copies all", hidden), inner))
 		}
-		urlRows = append(urlRows[:room-1], truncate(fmt.Sprintf("… +%d more · c copies all", hidden), inner))
 	}
 	for _, r := range urlRows {
 		rows = append(rows, th.acItem.Render(r))

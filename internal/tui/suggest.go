@@ -17,7 +17,7 @@ import (
 // the same fallback the approval card uses for terminals that cannot
 // deliver Alt chords (macOS Option-as-UTF-8). Typing always wins.
 func (m *Model) handleSuggestKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
-	if m.skillSuggest == nil {
+	if m.skillSuggest == nil || m.inspectChrome() {
 		return m, nil, false
 	}
 	switch msg.String() {

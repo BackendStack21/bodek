@@ -163,6 +163,9 @@ func (m *Model) handlePlanMsg(msg planMsg) (cmd tea.Cmd) {
 	m.planDirty = false
 	m.planConfirmIssued = false
 	if m.panel == panelPlan {
+		if m.panelSel >= len(m.plan.Steps) {
+			m.panelSel = max(len(m.plan.Steps)-1, 0)
+		}
 		m.syncPlanPanelMsg()
 	}
 	m.refresh()
@@ -333,7 +336,7 @@ func (m *Model) resetPlanState() {
 func (m *Model) openPlan() tea.Cmd {
 	m.panel = panelPlan
 	m.panelSel = 0
-	m.panelEdit = panelEditNone
+	m.clearPanelEdit()
 	m.panelDetail = false
 	m.detailScroll = 0
 	m.syncPlanPanelMsg()
@@ -453,21 +456,25 @@ func (m *Model) planTitle() string {
 // preview — same shape discipline as eventRows.
 func (m *Model) planRows(w int) []string {
 	rows := make([]string, 0, len(m.plan.Steps))
-	for _, st := range m.plan.Steps {
-		label := planGlyph(st.Status) + " " + sanitize(st.ID)
-		if t := sanitize(st.Title); t != "" {
-			label += "  " + collapse(t)
+	for i, st := range m.plan.Steps {
+		label := planGlyph(st.Status) + " " + collapse(st.ID)
+		if t := collapse(st.Title); t != "" {
+			label += "  " + t
 		}
 		detail := ""
-		if n := sanitize(st.Note); n != "" {
-			detail = "  " + collapse(n)
+		if n := collapse(st.Note); n != "" {
+			detail = "  " + n
 		}
 		maxLabel := w - 2 - lipgloss.Width(detail)
 		if maxLabel < 8 {
 			maxLabel = 8
 		}
+		prefix, style := "  ", m.th.acItem
+		if i == m.panelSel {
+			prefix, style = "› ", m.th.acSel
+		}
 		rows = append(rows,
-			m.th.acItem.Render("  "+truncate(label, maxLabel))+m.th.acDetail.Render(detail))
+			style.Render(prefix+truncate(label, maxLabel))+m.th.acDetail.Render(detail))
 	}
 	return rows
 }

@@ -113,7 +113,7 @@ func (m *Model) handleRunStarted(msg runStartedMsg) tea.Cmd {
 func (m *Model) openAgents() tea.Cmd {
 	m.panel = panelAgents
 	m.panelSel = 0
-	m.panelEdit = panelEditNone
+	m.clearPanelEdit()
 	m.panelMsg = "loading sub-agents…"
 	m.relayout()
 	m.refresh()
@@ -254,6 +254,7 @@ func drawerPanel(p panelMode) bool {
 // tab owns its state and fetches fresh on open.
 func (m *Model) switchDrawerTab(mode panelMode) tea.Cmd {
 	m.confirm = confirmNone // a gate never survives a tab change
+	m.clearPanelEdit()      // nor does a panel edit or friction gate
 	m.panelDetail = false   // nor does an open detail view
 	m.detailScroll = 0
 	m.mcpJump = false // nor does the /mcp one-shot focus
@@ -284,7 +285,7 @@ func (m *Model) openRuns() tea.Cmd {
 	m.panel = panelRuns
 	m.panelSel = 0
 	m.runs = nil // a stale list would mis-anchor the first poll and target old rows
-	m.panelEdit = panelEditNone
+	m.clearPanelEdit()
 	m.panelMsg = "loading runs…"
 	m.relayout()
 	m.refresh()
@@ -333,6 +334,10 @@ func (m *Model) handleRunsMsg(msg runsMsg) {
 		m.panelMsg = "no headless runs — start one from the palette or /run"
 	} else {
 		m.panelMsg = ""
+	}
+	if m.panelEdit == panelEditRunApprove && m.findRunApproval(m.runApprRunID, m.runApprID) == nil {
+		m.clearPanelEdit()
+		m.panelMsg = "approval no longer pending"
 	}
 }
 
@@ -386,6 +391,10 @@ func (m *Model) handleRunApprovals(msg runApprovalsMsg) tea.Cmd {
 			break
 		}
 	}
+	if m.panelEdit == panelEditRunApprove && m.findRunApproval(m.runApprRunID, m.runApprID) == nil {
+		m.clearPanelEdit()
+		m.panelMsg = "approval no longer pending"
+	}
 	m.refresh()
 	if n := len(msg.pending); n > 0 {
 		note := fmt.Sprintf("%d pending approval", n)
@@ -412,6 +421,8 @@ func (m *Model) cancelSelectedRun() tea.Cmd {
 
 // answerSelectedRunApproval answers the highlighted run's first pending
 // approval (a second answer re-fetches the queue — the poll refreshes it).
+// Friction-gated approvals enter the typed confirmation editor instead of
+// approving on a single keypress.
 func (m *Model) answerSelectedRunApproval(action string) tea.Cmd {
 	r := m.selectedRun()
 	if r == nil || len(r.PendingApprovals) == 0 {
@@ -421,11 +432,95 @@ func (m *Model) answerSelectedRunApproval(action string) tea.Cmd {
 	if action == "trust" && (!ap.AllowTrust || ap.Friction) {
 		return nil
 	}
+	if action == "approve" && ap.Friction {
+		m.panelEdit = panelEditRunApprove
+		m.panelDraft = ""
+		m.runApprRunID = r.ID
+		m.runApprID = ap.ID
+		m.refresh()
+		return nil
+	}
 	cl := m.cl
 	runID, apID := r.ID, ap.ID
 	return func() tea.Msg {
 		return runActionMsg{err: cl.AnswerRunApproval(runID, apID, action)}
 	}
+}
+
+// findRunApproval looks up a specific pending approval by (runID, apID).
+func (m *Model) findRunApproval(runID, apID string) *client.RunApproval {
+	for i := range m.runs {
+		if m.runs[i].ID != runID {
+			continue
+		}
+		for j := range m.runs[i].PendingApprovals {
+			if m.runs[i].PendingApprovals[j].ID == apID {
+				return &m.runs[i].PendingApprovals[j]
+			}
+		}
+		return nil
+	}
+	return nil
+}
+
+// confirmRunApprove submits a friction-gated headless-run approval once the
+// operator types the literal confirmation word.
+func (m *Model) confirmRunApprove() tea.Cmd {
+	if strings.TrimSpace(m.panelDraft) != frictionWord {
+		m.panelDraft = "" // mistyped word resets — retyping is the point
+		m.refresh()
+		return nil
+	}
+	runID, apID := m.runApprRunID, m.runApprID
+	m.clearPanelEdit()
+	if m.findRunApproval(runID, apID) == nil {
+		m.panelMsg = "approval no longer pending"
+		m.refresh()
+		return nil
+	}
+	m.refresh()
+	cl := m.cl
+	return func() tea.Msg {
+		return runActionMsg{err: cl.AnswerRunApproval(runID, apID, "approve")}
+	}
+}
+
+// runApprovalPreview renders the selected run's head pending approval (or the
+// exact approval locked by an active friction gate) so the operator always
+// sees the risk, command, description, and friction gate before deciding.
+func (m *Model) runApprovalPreview(w int) string {
+	var ap *client.RunApproval
+	if m.panelEdit == panelEditRunApprove {
+		ap = m.findRunApproval(m.runApprRunID, m.runApprID)
+	}
+	if ap == nil {
+		r := m.selectedRun()
+		if r == nil || len(r.PendingApprovals) == 0 {
+			return ""
+		}
+		ap = &r.PendingApprovals[0]
+	}
+	th := m.th
+	head := "⚠ pending approval"
+	if risk := collapse(ap.Risk); risk != "" {
+		head += " · " + risk
+	}
+	if ap.Friction {
+		head += " · friction (type 'approve')"
+	}
+	line1 := th.badgeDanger.Render(truncate(head, w))
+	cmd := strings.ReplaceAll(visibleInvocation(ap.Command), "\n", `\n`)
+	if desc := collapse(ap.Description); desc != "" {
+		if cmd != "" {
+			cmd += " — " + desc
+		} else {
+			cmd = desc
+		}
+	}
+	if cmd == "" {
+		return line1
+	}
+	return line1 + "\n" + th.acItem.Render(truncate("  "+cmd, w))
 }
 
 func (m *Model) handleRunAction(msg runActionMsg) tea.Cmd {
@@ -526,7 +621,7 @@ func (m *Model) handleEventsTick(msg eventsTickMsg) tea.Cmd {
 func (m *Model) openEvents() tea.Cmd {
 	m.panel = panelEvents
 	m.panelSel = 0
-	m.panelEdit = panelEditNone
+	m.clearPanelEdit()
 	m.panelMsg = "loading events…"
 	m.eventsTabSeq++ // in-flight fetches from a previous view state are stale
 	m.relayout()

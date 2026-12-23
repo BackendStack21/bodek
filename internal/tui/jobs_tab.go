@@ -61,7 +61,7 @@ type jobStopDoneMsg struct {
 func (m *Model) openJobs() tea.Cmd {
 	m.panel = panelJobs
 	m.panelSel = 0
-	m.panelEdit = panelEditNone
+	m.clearPanelEdit()
 	m.jobsWatchSeq++ // a pending watcher tick would double-fetch
 	m.jobsSeq++      // a pending TAB tick would too: it would pass the seq
 	// check after reopen and arm a second watcher chain
@@ -360,12 +360,12 @@ func (m *Model) jobRowsRender(w int) []string {
 	th := m.th
 	rows := make([]string, 0, len(m.jobs))
 	for i, j := range m.jobs {
-		detail := fmt.Sprintf("  %s · %s", sanitize(j.Status), fmtRuntime(j.RuntimeS))
+		detail := fmt.Sprintf("  %s · %s", collapse(j.Status), fmtRuntime(j.RuntimeS))
 		if j.ExitCode != nil {
 			detail += fmt.Sprintf(" · exit %d", *j.ExitCode)
 		}
 		budget := w - 2 - lipgloss.Width(detail)
-		label := jobStatusGlyph(j.Status) + " " + sanitize(j.ID) + " · " + sanitize(j.Command)
+		label := jobStatusGlyph(j.Status) + " " + collapse(j.ID) + " · " + collapse(j.Command)
 		prefix, lab := "  ", th.acItem.Render(truncate(label, budget))
 		if i == m.panelSel {
 			prefix, lab = "› ", th.acSel.Render(truncate(label, budget))

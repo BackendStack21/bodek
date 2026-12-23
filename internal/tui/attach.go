@@ -70,8 +70,13 @@ func (m *Model) attachFile(path string) tea.Cmd {
 		return m.transientNoteCmd(fmt.Sprintf("attach: %s is %s — over the 5 MB per-file cap (use an @reference)",
 			filepath.Base(path), human(int(info.Size()))))
 	}
+	replaceIdx := -1
 	var total int
-	for _, a := range m.attachments {
+	for i, a := range m.attachments {
+		if i < len(m.attachPaths) && m.attachPaths[i] == path {
+			replaceIdx = i
+			continue
+		}
 		total += len(a.Content)
 	}
 	if total+int(info.Size()) > maxAttachTotalBytes {
@@ -81,17 +86,18 @@ func (m *Model) attachFile(path string) tea.Cmd {
 	if err != nil {
 		return m.transientNoteCmd("attach: " + err.Error())
 	}
+	if total+len(data) > maxAttachTotalBytes {
+		return m.transientNoteCmd("attach: staged files would exceed the 10 MB prompt cap")
+	}
 	if idx := bytes.IndexByte(data[:min(len(data), binarySniffLen)], 0); idx >= 0 {
 		return m.transientNoteCmd("attach: " + filepath.Base(path) + " looks binary — attach text files only")
 	}
 	// Restaging the same file replaces it rather than duplicating.
-	for i := range m.attachments {
-		if i < len(m.attachPaths) && m.attachPaths[i] == path {
-			m.attachments[i].Content = string(data)
-			m.persistLocal()
-			name := m.attachments[i].Name
-			return m.transientNoteCmd("restaged " + name + " (" + human(len(data)) + ")")
-		}
+	if replaceIdx >= 0 {
+		m.attachments[replaceIdx].Content = string(data)
+		m.persistLocal()
+		name := m.attachments[replaceIdx].Name
+		return m.transientNoteCmd("restaged " + name + " (" + human(len(data)) + ")")
 	}
 	name := m.uniqueAttachName(path)
 	m.attachments = append(m.attachments, client.Attachment{Name: name, Content: string(data)})

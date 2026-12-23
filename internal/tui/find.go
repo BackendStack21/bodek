@@ -223,7 +223,7 @@ func (m *Model) findBar() string {
 	if budget < 1 {
 		budget = 1
 	}
-	q := sanitize(string(m.find.query)) // pasted runes can carry escapes
+	q := strings.ReplaceAll(sanitize(string(m.find.query)), "\n", " ") // pasted runes can carry escapes/newlines
 	q = strings.ReplaceAll(q, "\t", "    ")
 	if lipgloss.Width(q) > budget {
 		q = truncate(q, budget)

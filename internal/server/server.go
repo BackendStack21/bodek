@@ -161,6 +161,18 @@ func Connect(opts Options) (*Conn, error) {
 			return nil, fmt.Errorf("odek serve did not become ready: %w", err)
 		}
 	} else {
+		// Probe the binary version BEFORE allocating a port so the port is not
+		// left unbound while `odek version` runs.
+		bin := opts.Bin
+		if bin == "" {
+			bin = "odek"
+		}
+		resolvedBin, err := exec.LookPath(bin)
+		if err != nil {
+			return nil, fmt.Errorf("cannot find %q on PATH — install odek or pass --url to attach to a running server", bin)
+		}
+		c.Version = binVersion(context.Background(), resolvedBin)
+
 		port, err := freePort()
 		if err != nil {
 			return nil, fmt.Errorf("allocate port: %w", err)
@@ -169,17 +181,24 @@ func Connect(opts Options) (*Conn, error) {
 		c.BaseURL = "http://" + addr
 		c.Origin = c.BaseURL
 		c.WSURL = "ws://" + addr + "/ws"
-		if err := c.spawn(opts, addr); err != nil {
+		spawnOpts := opts
+		spawnOpts.Bin = resolvedBin
+		if err := c.spawn(spawnOpts, addr); err != nil {
 			return nil, err
 		}
-		// A current odek prints its token to stderr at startup; an older one
-		// prints nothing, so stop waiting as soon as the server answers.
-		if err := waitSpawned(c.BaseURL, c.scan, c.procAlive, readyTimeout); err != nil {
+		// Modern odek (>= v2.0) always emits its per-instance token on stderr;
+		// requiring it prevents silently attaching to an untrusted listener that
+		// raced onto the port before odek serve reached net.Listen.
+		requireToken := versionRequiresToken(c.Version)
+		if err := waitSpawnedWithPolicy(c.BaseURL, c.scan, c.procAlive, readyTimeout, requireToken); err != nil {
 			c.Stop()
 			return nil, fmt.Errorf("odek serve did not become ready: %w", err)
 		}
 		if t := c.scan.Token(); t != "" {
 			token = t
+		} else if requireToken {
+			c.Stop()
+			return nil, fmt.Errorf("odek serve %s did not emit its authentication token on stderr", c.Version)
 		}
 	}
 
@@ -203,9 +222,6 @@ func (c *Conn) spawn(opts Options, addr string) error {
 	if _, err := exec.LookPath(bin); err != nil {
 		return fmt.Errorf("cannot find %q on PATH — install odek or pass --url to attach to a running server", bin)
 	}
-	// odek serve exposes no version over HTTP/WS, so ask the binary directly.
-	// Best effort: any failure leaves Version empty and never blocks startup.
-	c.Version = binVersion(context.Background(), bin)
 	args := []string{"serve", "--addr", addr}
 	if !opts.Sandbox {
 		args = append(args, "--no-sandbox")
@@ -651,20 +667,26 @@ func (c *Conn) startReaper() {
 // /api/models 403 hard-fail a server bodek itself just spawned. A child that
 // dies mid-wait fails immediately instead of burning the full timeout.
 func waitSpawned(baseURL string, scan *tokenScanWriter, alive func() bool, timeout time.Duration) error {
+	return waitSpawnedWithPolicy(baseURL, scan, alive, timeout, false)
+}
+
+func waitSpawnedWithPolicy(baseURL string, scan *tokenScanWriter, alive func() bool, timeout time.Duration, requireToken bool) error {
 	deadline := time.Now().Add(timeout)
 	readyAt := time.Time{}
 	for time.Now().Before(deadline) {
 		if scan != nil && scan.Token() != "" {
 			return nil
 		}
-		if probeReady(baseURL) {
-			if readyAt.IsZero() {
-				readyAt = time.Now()
-			} else if time.Since(readyAt) >= spawnedTokenGrace {
-				return nil // genuinely a tokenless (old) server
+		if !requireToken {
+			if probeReady(baseURL) {
+				if readyAt.IsZero() {
+					readyAt = time.Now()
+				} else if time.Since(readyAt) >= spawnedTokenGrace {
+					return nil // genuinely a tokenless (old) server
+				}
+			} else if !readyAt.IsZero() {
+				readyAt = time.Time{} // flapping: restart the grace clock
 			}
-		} else if !readyAt.IsZero() {
-			readyAt = time.Time{} // flapping: restart the grace clock
 		}
 		// Re-check the token before declaring death: a fast-exiting
 		// (or token-print-and-exit) server can flush its banner after
@@ -688,6 +710,21 @@ func waitSpawned(baseURL string, scan *tokenScanWriter, alive func() bool, timeo
 	return err
 }
 
+// versionRequiresToken reports whether an odek version string identifies a
+// release (>= v2.0.0) that always emits a per-instance auth token on stderr.
+func versionRequiresToken(v string) bool {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if v == "" {
+		return false
+	}
+	dot := strings.IndexByte(v, '.')
+	if dot <= 0 {
+		return false
+	}
+	major, err := strconv.Atoi(v[:dot])
+	return err == nil && major >= 2
+}
+
 // stderrTail returns the captured server stderr tail for inclusion in a
 // waitSpawned error (bind failures, config errors), or nil when empty.
 func stderrTail(scan *tokenScanWriter) error {
@@ -704,6 +741,10 @@ func stderrTail(scan *tokenScanWriter) error {
 // polled for the stderr token line before the legacy path takes over.
 const spawnedTokenGrace = 2 * time.Second
 
+// noRedirect refuses HTTP redirects on local server probes so a hostile local
+// listener cannot bounce token/readiness probes to another origin.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 // probeReady reports whether the server root answers without a server error.
 func probeReady(baseURL string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -712,13 +753,13 @@ func probeReady(baseURL string) bool {
 	if err != nil {
 		return false
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: noRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
 	_ = resp.Body.Close()
-	return resp.StatusCode < 500
+	return resp.StatusCode < 300 || (resp.StatusCode >= 400 && resp.StatusCode < 500)
 }
 
 // legacyToken resolves the token against servers that did not provide one up
@@ -728,14 +769,20 @@ func legacyToken(baseURL string) (string, error) {
 	if tok, err := fetchToken(baseURL); err == nil {
 		return tok, nil
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirect}
 	resp, err := client.Get(baseURL + "/api/models")
 	if err != nil {
 		return "", fmt.Errorf("probe auth enforcement: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusForbidden {
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
 		return "", fmt.Errorf("this odek serve requires a WS token — attach with the token URL it printed (bodek --url 'http://127.0.0.1:8080/?token=…') or pass --token")
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return "", fmt.Errorf("odek serve redirected /api/models (HTTP %d) — refusing untrusted redirect", resp.StatusCode)
+	}
+	if resp.StatusCode >= 500 {
+		return "", fmt.Errorf("odek serve /api/models returned HTTP %d", resp.StatusCode)
 	}
 	return "", nil
 }
@@ -745,7 +792,7 @@ func legacyToken(baseURL string) (string, error) {
 // when the request URL carries "?token=", so a plain GET / usually yields
 // nothing — callers must treat that as "no cookie", not a hard failure.
 func fetchToken(baseURL string) (string, error) {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirect}
 	resp, err := client.Get(baseURL + "/")
 	if err != nil {
 		return "", err

@@ -77,18 +77,12 @@ func upgrade(ctx context.Context, client *http.Client, apiURL, exePath string, o
 		return fmt.Errorf("release %s has no %s — refusing to install without a verifiable signature (--skip-signature overrides, unsafe)", tag, checksumsBundleAsset)
 	}
 
-	_, _ = fmt.Fprintf(stdout, "downloading %s …\n", name)
-	archive, err := download(ctx, client, archiveURL)
-	if err != nil {
-		return err
-	}
 	checksums, err := download(ctx, client, checksumsURL)
 	if err != nil {
 		return err
 	}
-	// A matching checksum proves nothing when checksums.txt comes from the
-	// same, possibly tampered, release: the signature ties it to the release
-	// workflow at exactly this tag.
+	// Verify the Sigstore signature (and confirm our asset is listed in
+	// checksums.txt) BEFORE downloading the much larger binary archive.
 	if opts.skipSignature {
 		_, _ = fmt.Fprintln(stdout, "signature verification skipped (--skip-signature)")
 	} else {
@@ -100,6 +94,15 @@ func upgrade(ctx context.Context, client *http.Client, apiURL, exePath string, o
 			return fmt.Errorf("release %s signature verification failed: %w — refusing to install", tag, err)
 		}
 		_, _ = fmt.Fprintf(stdout, "verified Sigstore signature: %s@refs/tags/%s\n", upgradeWorkflow, tag)
+	}
+	if _, ok := findChecksum(checksums, name); !ok {
+		return fmt.Errorf("no checksum entry for %s in checksums.txt", name)
+	}
+
+	_, _ = fmt.Fprintf(stdout, "downloading %s …\n", name)
+	archive, err := download(ctx, client, archiveURL)
+	if err != nil {
+		return err
 	}
 	// Supply-chain check: refuse to install anything the release checksums
 	// don't vouch for.
@@ -175,19 +178,23 @@ func download(ctx context.Context, client *http.Client, url string) ([]byte, err
 	return data, nil
 }
 
+// findChecksum extracts the expected sha256 hex digest for name from checksums.txt.
+func findChecksum(checksums []byte, name string) (string, bool) {
+	for _, line := range strings.Split(string(checksums), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[1] == name {
+			return fields[0], true
+		}
+	}
+	return "", false
+}
+
 // verifyChecksum checks the sha256 of data against the line checksums.txt
 // publishes for name. The file uses the classic "<hex>  <name>" sha256sum
 // format; a mismatch or missing entry is a hard error.
 func verifyChecksum(data, checksums []byte, name string) error {
-	var want string
-	for _, line := range strings.Split(string(checksums), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[1] == name {
-			want = fields[0]
-			break
-		}
-	}
-	if want == "" {
+	want, ok := findChecksum(checksums, name)
+	if !ok {
 		return fmt.Errorf("checksums.txt has no entry for %s", name)
 	}
 	sum := sha256.Sum256(data)
@@ -212,13 +219,19 @@ func isBinaryName(name string) bool {
 	return base == "bodek" || base == "bodek.exe"
 }
 
+// maxExtractBytes bounds the decompressed executable size (zip/gzip bomb guard).
+// Variable so unit tests can exercise the cap without allocating 100 MiB.
+var maxExtractBytes = maxDownload
+
 func extractTarGz(archive []byte) ([]byte, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return nil, fmt.Errorf("open tar.gz archive: %w", err)
 	}
 	defer func() { _ = gz.Close() }()
-	tr := tar.NewReader(gz)
+	// Bound total decompressed bytes across the entire tar stream so a crafted
+	// archive with a huge decoy entry before `bodek` cannot act as a gzip bomb.
+	tr := tar.NewReader(io.LimitReader(gz, int64(maxExtractBytes)*2+(1<<20)))
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -228,9 +241,12 @@ func extractTarGz(archive []byte) ([]byte, error) {
 			return nil, fmt.Errorf("read tar archive: %w", err)
 		}
 		if hdr.Typeflag == tar.TypeReg && isBinaryName(hdr.Name) {
-			data, err := io.ReadAll(tr)
+			data, err := io.ReadAll(io.LimitReader(tr, int64(maxExtractBytes)+1))
 			if err != nil {
 				return nil, fmt.Errorf("extract %s: %w", hdr.Name, err)
+			}
+			if len(data) > maxExtractBytes {
+				return nil, fmt.Errorf("extracted %s exceeds %d bytes", hdr.Name, maxExtractBytes)
 			}
 			return data, nil
 		}
@@ -251,10 +267,13 @@ func extractZip(archive []byte) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open %s in zip: %w", f.Name, err)
 		}
-		data, err := io.ReadAll(rc)
+		data, err := io.ReadAll(io.LimitReader(rc, int64(maxExtractBytes)+1))
 		_ = rc.Close()
 		if err != nil {
 			return nil, fmt.Errorf("extract %s: %w", f.Name, err)
+		}
+		if len(data) > maxExtractBytes {
+			return nil, fmt.Errorf("extracted %s exceeds %d bytes", f.Name, maxExtractBytes)
 		}
 		return data, nil
 	}
@@ -300,16 +319,12 @@ func replaceExecutable(data []byte, target string) error {
 		_ = tmp.Close()
 		return fmt.Errorf("mark new binary executable: %w", err)
 	}
+	if err := syncFile(tmp); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync new binary: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("flush new binary: %w", err)
-	}
-	reopened, err := os.Open(tmpName)
-	if err == nil {
-		err = syncFile(reopened)
-		_ = reopened.Close()
-	}
-	if err != nil {
-		return fmt.Errorf("sync new binary: %w", err)
 	}
 	if err := renameFn(tmpName, resolved); err != nil {
 		if runtime.GOOS != "windows" {

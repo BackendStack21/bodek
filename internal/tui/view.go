@@ -572,6 +572,7 @@ func (m *Model) conversation() string {
 		blocks = append(blocks, m.convPrefix)
 		refs = append(refs, m.convPrefixRefs...)
 		turns = append(turns, m.convPrefixTurn...)
+		replies = append(replies, m.convPrefixReplies...)
 		msgsIdx = append(msgsIdx, m.convPrefixMsgs...)
 		if m.convPrefix != "" {
 			lineOffset = m.convPrefixLines + 1
@@ -586,9 +587,10 @@ func (m *Model) conversation() string {
 		}
 		m.convPrefix = strings.Join(blocks, turnSep)
 		m.convPrefixLines = lineCount(m.convPrefix)
-		m.convPrefixRefs = refs
-		m.convPrefixTurn = turns
-		m.convPrefixMsgs = msgsIdx
+		m.convPrefixRefs = refs[:len(refs):len(refs)]
+		m.convPrefixTurn = turns[:len(turns):len(turns)]
+		m.convPrefixReplies = replies[:len(replies):len(replies)]
+		m.convPrefixMsgs = msgsIdx[:len(msgsIdx):len(msgsIdx)]
 		m.convCount = tail
 		if m.convPrefix != "" {
 			lineOffset = m.convPrefixLines + 1
@@ -2039,6 +2041,13 @@ func (m *Model) footerContent() string {
 		)
 	}
 	if m.panel == panelRuns {
+		if m.panelEdit == panelEditRunApprove {
+			return m.panelFooter(
+				th.footerDanger.Render("friction approval"),
+				th.footer.Render("type 'approve' + ⏎"),
+				th.footer.Render("esc cancel"),
+			)
+		}
 		return m.panelFooter(
 			th.footer.Render("↑↓ select · ]/[ tabs"),
 			th.footerKey.Render("A")+th.footer.Render("pprove"),

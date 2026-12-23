@@ -80,6 +80,10 @@ const panelEditFact panelEditMode = 3
 // accidental keypress away.
 const panelEditShutdown panelEditMode = 4
 
+// panelEditRunApprove is the typed friction gate for headless-run approvals
+// in /runs when ap.Friction is set — mirrors the interactive approval gate.
+const panelEditRunApprove panelEditMode = 5
+
 // shutdownDoneMsg reports the shutdown request outcome.
 type shutdownDoneMsg struct{ err error }
 
@@ -109,7 +113,7 @@ func (m *Model) confirmShutdown() tea.Cmd {
 func (m *Model) openMemory() tea.Cmd {
 	m.panel = panelMemory
 	m.panelSel = 0
-	m.panelEdit = panelEditNone
+	m.clearPanelEdit()
 	m.panelDetail = false
 	m.detailScroll = 0
 	m.panelMsg = "loading memory…"
@@ -141,6 +145,7 @@ func (m *Model) kickMemoryFetch() tea.Cmd {
 func (m *Model) openSkills() tea.Cmd {
 	m.panel = panelSkills
 	m.panelSel = 0
+	m.clearPanelEdit()
 	m.panelDetail = false
 	m.detailScroll = 0
 	m.panelMsg = "loading skills…"
@@ -156,6 +161,7 @@ func (m *Model) openSkills() tea.Cmd {
 func (m *Model) openTools() tea.Cmd {
 	m.panel = panelTools
 	m.panelSel = 0
+	m.clearPanelEdit()
 	m.panelDetail = false
 	m.detailScroll = 0
 	m.panelMsg = "loading tools…"
@@ -173,6 +179,7 @@ func (m *Model) openTools() tea.Cmd {
 func (m *Model) openConfig() tea.Cmd {
 	m.panel = panelConfig
 	m.panelSel = 0
+	m.clearPanelEdit()
 	m.panelDetail = false
 	m.detailScroll = 0
 	m.panelMsg = "loading config…"
@@ -567,10 +574,10 @@ func (m *Model) memConsolidate(target string) tea.Cmd {
 	return func() tea.Msg { return mgmtActionMsg{tab: panelMemory, err: cl.ConsolidateMemory(target)} }
 }
 
-// memFactDraft submits the add-fact editor (panelDraft → target).
-func (m *Model) memFactDraft() tea.Cmd {
+// memFactDraft submits the add-fact editor (draft → target).
+func (m *Model) memFactDraft(draft string) tea.Cmd {
 	cl := m.cl
-	target, text := m.memTarget, strings.TrimSpace(m.panelDraft)
+	target, text := m.memTarget, strings.TrimSpace(draft)
 	if text == "" {
 		return nil
 	}

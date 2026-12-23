@@ -240,12 +240,20 @@ type cancelDoneMsg struct{ err error }
 
 // ── opening panels ───────────────────────────────────────────────────────────
 
+// clearPanelEdit resets any open panel text-entry submode and its locked
+// target ids so edit state can never leak across panel or tab switches.
+func (m *Model) clearPanelEdit() {
+	m.panelEdit = panelEditNone
+	m.panelDraft = ""
+	m.runApprRunID = ""
+	m.runApprID = ""
+}
+
 func (m *Model) openSessions() tea.Cmd {
 	m.panel = panelSessions
 	m.panelSel = 0
 	m.sessQuery = ""
-	m.panelEdit = panelEditNone
-	m.panelDraft = ""
+	m.clearPanelEdit()
 	m.panelMsg = "loading sessions…"
 	m.relayout()
 	m.refresh()
@@ -265,6 +273,7 @@ func (m *Model) fetchSessionsPage(query string, offset int, appendMode bool) tea
 func (m *Model) openModels() tea.Cmd {
 	m.panel = panelModels
 	m.panelSel = 0
+	m.clearPanelEdit()
 	m.panelMsg = "loading models…"
 	m.relayout()
 	m.refresh()
@@ -275,7 +284,7 @@ func (m *Model) openThinking() tea.Cmd {
 	m.panel = panelThinking
 	m.panelSel = 0
 	m.panelMsg = ""
-	m.panelEdit = panelEditNone
+	m.clearPanelEdit()
 	m.panelDetail = false
 	for i, e := range m.thinkingEntries() {
 		if e.current {
@@ -292,7 +301,7 @@ func (m *Model) openStats() tea.Cmd {
 	m.panel = panelStats
 	m.panelSel = 0
 	m.panelMsg = ""
-	m.panelEdit = panelEditNone
+	m.clearPanelEdit()
 	m.panelDetail = false
 	m.detailScroll = 0
 	m.relayout()
@@ -303,7 +312,7 @@ func (m *Model) openStats() tea.Cmd {
 func (m *Model) closePanel() {
 	m.panel = panelNone
 	m.panelMsg = ""
-	m.panelEdit = panelEditNone
+	m.clearPanelEdit()
 	m.panelDetail = false
 	m.detailScroll = 0
 	m.confirm = confirmNone
@@ -345,7 +354,7 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, m.skillPromote(false)
 			}
 			if m.panel == panelMemory {
-				return m, m.memPromoteSelected()
+				return m, m.armEpisodePromote()
 			}
 			return m, nil
 		case "P":
@@ -444,6 +453,9 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "d", "x":
+		if m.panel == panelRuns && msg.String() == "d" {
+			return m, m.answerSelectedRunApproval("deny")
+		}
 		if m.panel == panelEvents {
 			// No deletes here — x doubles as the filter-clear key.
 			return m, m.clearEventFilters()
@@ -510,21 +522,7 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.refreshSelectedRunApprovals()
 		}
 		if m.panel == panelMemory {
-			// Promotion turns a tainted episode into trusted context replayed
-			// into future sessions — the security-relevant direction, so the
-			// gate names what the human is vouching for. Hash-less rows
-			// (episode file unreadable server-side) never reach the gate.
-			if r := m.memSelected(); r != nil && r.kind == "episode" {
-				if r.summarySHA256 == "" {
-					m.panelMsg = "cannot promote: episode text unreadable"
-					m.refresh()
-					return m, nil
-				}
-				return m, m.armConfirm(confirmEpisodePromote, fmt.Sprintf(
-					"episode (%d chars · sources: %s · hash %s)",
-					utf8.RuneCountInString(r.text), strings.Join(r.sources, ", "), shortHash(r.summarySHA256)))
-			}
-			return m, nil
+			return m, m.armEpisodePromote()
 		}
 		if m.panel == panelSkills {
 			return m, m.skillPromote(false)
@@ -593,6 +591,26 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// armEpisodePromote arms the two-step promote gate for a pending episode
+// (shared by list view and detail view so neither can bypass the gate).
+// Promotion turns a tainted episode into trusted context replayed into future
+// sessions, so the gate names what the human is vouching for. Hash-less rows
+// (episode file unreadable server-side) never reach the gate.
+func (m *Model) armEpisodePromote() tea.Cmd {
+	r := m.memSelected()
+	if r == nil || r.kind != "episode" {
+		return nil
+	}
+	if r.summarySHA256 == "" {
+		m.panelMsg = "cannot promote: episode text unreadable"
+		m.refresh()
+		return nil
+	}
+	return m.armConfirm(confirmEpisodePromote, fmt.Sprintf(
+		"episode (%d chars · sources: %s · hash %s)",
+		utf8.RuneCountInString(r.text), strings.Join(r.sources, ", "), shortHash(r.summarySHA256)))
+}
+
 // handlePanelEditKey edits the in-panel text draft (search query or rename).
 // Enter applies it; esc abandons the edit keeping any applied state.
 func (m *Model) handlePanelEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -600,15 +618,17 @@ func (m *Model) handlePanelEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m, m.armConfirm(confirmQuit, "bodek")
 	case "esc":
-		m.panelEdit = panelEditNone
-		m.panelDraft = ""
+		m.clearPanelEdit()
 		m.refresh()
 		return m, nil
 	case "enter":
-		// The shutdown gate manages its own lifecycle: a mistyped word must
-		// hold the gate open (retyping is the point), not exit the editor.
+		// Typed confirmation gates manage their own lifecycle: a mistyped
+		// word holds the gate open (retyping is the point), not exiting.
 		if m.panelEdit == panelEditShutdown {
 			return m, m.confirmShutdown()
+		}
+		if m.panelEdit == panelEditRunApprove {
+			return m, m.confirmRunApprove()
 		}
 		mode, draft := m.panelEdit, m.panelDraft
 		m.panelEdit = panelEditNone
@@ -623,7 +643,7 @@ func (m *Model) handlePanelEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case panelEditRename:
 			return m, m.renameSelected(strings.TrimSpace(draft))
 		case panelEditFact:
-			return m, m.memFactDraft()
+			return m, m.memFactDraft(draft)
 		case panelEditShutdown:
 			return m, m.confirmShutdown()
 		}
@@ -661,6 +681,8 @@ func (m *Model) panelLen() int {
 		return len(m.runs)
 	case panelEvents:
 		return len(m.feed)
+	case panelPlan:
+		return len(m.plan.Steps)
 	case panelMemory:
 		return len(m.memRows)
 	case panelSkills:
@@ -1434,13 +1456,25 @@ func (m *Model) renderPanel(w, h int) string {
 	if m.panelEdit != panelEditNone {
 		// The live draft line doubles as the panel's status while editing.
 		prompt := "search"
-		if m.panelEdit == panelEditRename {
+		switch m.panelEdit {
+		case panelEditRename:
 			prompt = "rename"
+		case panelEditFact:
+			prompt = "add " + m.memTarget + " fact"
+		case panelEditShutdown:
+			prompt = "shutdown"
+		case panelEditRunApprove:
+			prompt = "type 'approve'"
 		}
-		body += "\n" + th.acSel.Render(prompt+": "+collapse(m.panelDraft)+"▏")
+		body += "\n" + th.acSel.Render(truncate(prompt+": "+collapse(m.panelDraft)+"▏", boxInner(w)))
 	}
-	if m.panelMsg != "" {
-		body += "\n" + th.acDim.Render(sanitize(m.panelMsg)) // may quote server bodies
+	if m.panel == panelRuns {
+		if preview := m.runApprovalPreview(boxInner(w)); preview != "" {
+			body += "\n" + preview
+		}
+	}
+	if m.panelMsg != "" && (h-2-lineCount(body)) > 0 {
+		body += "\n" + th.acDim.Render(truncate(collapse(m.panelMsg), boxInner(w))) // may quote server bodies
 	}
 	if m.panel == panelStats {
 		// lipgloss Height is a minimum, never a clip: window the sheet so
@@ -1472,19 +1506,16 @@ func (m *Model) renderPanel(w, h int) string {
 		}
 		body += "\n" + strings.Join(win, "\n")
 	} else if len(rows) > 0 {
-		// Window the rows around the selection to fit the available height.
-		visible := h - 4 // border(2) + title(1) + breathing room
-		if m.panelEdit != panelEditNone {
-			visible-- // the draft line claims one
+		// Window the rows around the selection to fit the remaining height
+		// inside the box so the drawer never overflows the terminal.
+		visible := h - 2 - lineCount(body)
+		if visible > 0 {
+			sel := m.panelSel
+			if m.panel == panelSkills {
+				sel = m.skillSelRow() // description lines shift visual rows
+			}
+			body += "\n" + strings.Join(windowRows(rows, sel, visible), "\n")
 		}
-		if visible < 1 {
-			visible = 1
-		}
-		sel := m.panelSel
-		if m.panel == panelSkills {
-			sel = m.skillSelRow() // description lines shift visual rows
-		}
-		body += "\n" + strings.Join(windowRows(rows, sel, visible), "\n")
 	}
 
 	// acBox is exactly the rounded brand box this panel used to hand-build.

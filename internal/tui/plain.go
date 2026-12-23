@@ -100,11 +100,13 @@ func (m *Model) plainStatusLines(ev client.Event) []string {
 		return []string{"▸ " + name}
 
 	case "tool_result":
+		nm := collapse(ev.Name)
+		res := toolResultPreview(nm, ev.Data)
 		glyph := "✓"
-		if looksLikeError(ev.Data) {
+		if looksLikeError(res) || hasFailedExit(ev.Data) {
 			glyph = "✗"
 		}
-		return []string{"▪ " + collapse(ev.Name) + " " + glyph}
+		return []string{"▪ " + nm + " " + glyph}
 
 	case "error":
 		if s := collapse(ev.Message); s != "" {
@@ -130,8 +132,13 @@ func (m *Model) plainStatusLines(ev client.Event) []string {
 		return nil
 	case "subagent_log":
 		line := strings.TrimSpace(collapse(ev.SubType + " " + ev.Name))
-		if d := collapse(ev.Detail); d != "" {
+		if d := collapse(ev.Data); d != "" {
 			line = strings.TrimSpace(line + " · " + d)
+		} else if d := collapse(ev.Detail); d != "" {
+			line = strings.TrimSpace(line + " · " + d)
+		}
+		if st := collapse(ev.Status); st != "" {
+			line = strings.TrimSpace(line + " · " + st)
 		}
 		return []string{plainClip("· subagent · " + line + eventTail(ev))}
 

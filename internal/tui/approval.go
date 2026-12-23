@@ -161,6 +161,9 @@ func (m *Model) handleFrictionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if action, ok := m.plainApprovalAction(msg); ok {
+			if m.find.open || m.panelEdit != panelEditNone {
+				return m, m.transientNoteCmd("esc closes the open field — then a/d decide (or Alt+A/D)")
+			}
 			switch action {
 			case "approve":
 				// The friction gate's whole point: a plain 'a' only opens

@@ -121,6 +121,7 @@ func (m *Model) queueDeleteAt(i int) {
 		m.qfocus = false
 	}
 	m.persistLocal()
+	m.relayout()
 	m.refresh()
 }
 
@@ -138,7 +139,11 @@ func (m *Model) queueMove(i, delta int) {
 	if m.panel == panelQueue && m.panelSel == i {
 		m.panelSel = j // the panel selection rides the moved item too
 	}
+	wasArmed := m.qarm >= 0
 	m.qarm = -1 // the armed row moved — disarm rather than mis-aim the confirm
+	if wasArmed {
+		m.relayout()
+	}
 	m.refresh()
 }
 
@@ -207,6 +212,7 @@ func (m *Model) queueStripClick(y, x int) bool {
 			return true
 		}
 		m.qarm = rel
+		m.relayout()
 		m.refresh()
 		return true
 	}
@@ -218,8 +224,12 @@ func (m *Model) queueStripClick(y, x int) bool {
 		m.queueMove(rel, -1)
 		return true
 	}
+	wasFocused := m.qfocus
 	m.qfocus = true
 	m.qsel = rel
+	if !wasFocused {
+		m.relayout()
+	}
 	m.refresh()
 	return true
 }
@@ -232,6 +242,7 @@ func (m *Model) queueStripKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// The queue drained out from under focus (turn-end pop, cancel
 		// hand-back): drop focus instead of trapping the keyboard.
 		m.qfocus = false
+		m.relayout()
 		return m.Update(msg)
 	}
 	switch msg.String() {
@@ -267,6 +278,7 @@ func (m *Model) queueStripKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.queueDeleteAt(m.qsel)
 		}
 	}
+	m.relayout()
 	m.refresh()
 	return m, nil
 }
@@ -283,7 +295,7 @@ func (m *Model) openQueue() tea.Cmd {
 	m.panel = panelQueue
 	m.panelSel = 0
 	m.panelMsg = ""
-	m.panelEdit = panelEditNone
+	m.clearPanelEdit()
 	m.panelDetail = false // a detail view never survives the tab change
 	m.detailScroll = 0
 	m.qfocus = false // the panel replaces the strip's keyboard mode
