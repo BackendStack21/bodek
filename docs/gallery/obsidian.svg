@@ -1,0 +1,209 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="744" viewBox="0 0 1240 744">
+<title>Bodek terminal layout — synthetic checkout review session</title>
+<rect width="100%" height="100%" fill="#000000"/>
+<rect x="20" y="20" width="10" height="22" fill="#000000"/>
+<text x="20" y="36" fill="#f3ddb3" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">⬡</text>
+<rect x="30" y="20" width="10" height="22" fill="#000000"/>
+<rect x="40" y="20" width="10" height="22" fill="#000000"/>
+<text x="40" y="36" fill="#e5c89a" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">b</text>
+<rect x="50" y="20" width="10" height="22" fill="#000000"/>
+<text x="50" y="36" fill="#debe8e" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">o</text>
+<rect x="60" y="20" width="10" height="22" fill="#000000"/>
+<text x="60" y="36" fill="#d7b382" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">d</text>
+<rect x="70" y="20" width="10" height="22" fill="#000000"/>
+<text x="70" y="36" fill="#d0aa76" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">e</text>
+<rect x="80" y="20" width="10" height="22" fill="#000000"/>
+<text x="80" y="36" fill="#c9a069" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">k</text>
+<rect x="90" y="20" width="10" height="22" fill="#000000"/>
+<rect x="100" y="20" width="70" height="22" fill="#000000"/>
+<text x="100" y="36" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="70" lengthAdjust="spacingAndGlyphs">v1.24.0</text>
+<rect x="170" y="20" width="20" height="22" fill="#000000"/>
+<rect x="190" y="20" width="170" height="22" fill="#000000"/>
+<text x="190" y="36" fill="#9ba3b3" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="170" lengthAdjust="spacingAndGlyphs">deepseek-v4-flash</text>
+<rect x="360" y="20" width="30" height="22" fill="#000000"/>
+<text x="360" y="36" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="30" lengthAdjust="spacingAndGlyphs"> · </text>
+<rect x="390" y="20" width="110" height="22" fill="#000000"/>
+<text x="390" y="36" fill="#49de80" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="110" lengthAdjust="spacingAndGlyphs">◆ sandboxed</text>
+<rect x="500" y="20" width="710" height="22" fill="#000000"/>
+<rect x="1210" y="20" width="10" height="22" fill="#000000"/>
+<text x="1210" y="36" fill="#49de80" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">◉</text>
+<rect x="20" y="42" width="1200" height="22" fill="#000000"/>
+<text x="20" y="58" fill="#232328" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="1200" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<rect x="20" y="64" width="1200" height="22" fill="#000000"/>
+<rect x="20" y="86" width="60" height="22" fill="#000000"/>
+<text x="20" y="102" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" xml:space="preserve" textLength="60" lengthAdjust="spacingAndGlyphs">⬡ odek</text>
+<rect x="80" y="86" width="20" height="22" fill="#000000"/>
+<rect x="100" y="86" width="70" height="22" fill="#000000"/>
+<text x="100" y="102" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" font-style="italic" xml:space="preserve" textLength="70" lengthAdjust="spacingAndGlyphs">✓ tests</text>
+<rect x="170" y="86" width="940" height="22" fill="#000000"/>
+<rect x="1110" y="86" width="110" height="22" fill="#000000"/>
+<text x="1110" y="102" fill="#e2c08d" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="110" lengthAdjust="spacingAndGlyphs">running 12s</text>
+<rect x="20" y="108" width="1200" height="22" fill="#000000"/>
+<rect x="20" y="130" width="20" height="22" fill="#000000"/>
+<rect x="40" y="130" width="10" height="22" fill="#000000"/>
+<text x="40" y="146" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">▼</text>
+<rect x="50" y="130" width="10" height="22" fill="#000000"/>
+<rect x="60" y="130" width="10" height="22" fill="#000000"/>
+<text x="60" y="146" fill="#9ba3b3" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">✦</text>
+<rect x="70" y="130" width="10" height="22" fill="#000000"/>
+<rect x="80" y="130" width="40" height="22" fill="#000000"/>
+<text x="80" y="146" fill="#9ba3b3" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="40" lengthAdjust="spacingAndGlyphs">plan</text>
+<rect x="120" y="130" width="80" height="22" fill="#000000"/>
+<text x="120" y="146" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="80" lengthAdjust="spacingAndGlyphs">  create</text>
+<rect x="200" y="130" width="690" height="22" fill="#000000"/>
+<rect x="890" y="130" width="250" height="22" fill="#000000"/>
+<text x="890" y="146" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="250" lengthAdjust="spacingAndGlyphs">v2 · 1/2 done · 0 blocked</text>
+<rect x="1140" y="130" width="30" height="22" fill="#000000"/>
+<text x="1140" y="146" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" font-style="italic" xml:space="preserve" textLength="30" lengthAdjust="spacingAndGlyphs"> · </text>
+<rect x="1170" y="130" width="30" height="22" fill="#000000"/>
+<text x="1170" y="146" fill="#e2c08d" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="30" lengthAdjust="spacingAndGlyphs">1ms</text>
+<rect x="1200" y="130" width="20" height="22" fill="#000000"/>
+<rect x="20" y="152" width="20" height="22" fill="#000000"/>
+<rect x="40" y="152" width="40" height="22" fill="#000000"/>
+<text x="40" y="168" fill="#232328" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="40" lengthAdjust="spacingAndGlyphs">  ⎿ </text>
+<rect x="80" y="152" width="220" height="22" fill="#000000"/>
+<text x="80" y="168" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="220" lengthAdjust="spacingAndGlyphs">invocation · arguments</text>
+<rect x="300" y="152" width="920" height="22" fill="#000000"/>
+<rect x="20" y="174" width="20" height="22" fill="#000000"/>
+<rect x="40" y="174" width="40" height="22" fill="#000000"/>
+<rect x="80" y="174" width="10" height="22" fill="#000000"/>
+<text x="80" y="190" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">{</text>
+<rect x="90" y="174" width="1130" height="22" fill="#000000"/>
+<rect x="20" y="196" width="20" height="22" fill="#000000"/>
+<rect x="40" y="196" width="40" height="22" fill="#000000"/>
+<rect x="80" y="196" width="210" height="22" fill="#000000"/>
+<text x="80" y="212" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="210" lengthAdjust="spacingAndGlyphs">  &quot;action&quot;: &quot;create&quot;,</text>
+<rect x="290" y="196" width="930" height="22" fill="#000000"/>
+<rect x="20" y="218" width="20" height="22" fill="#000000"/>
+<rect x="40" y="218" width="40" height="22" fill="#000000"/>
+<rect x="80" y="218" width="120" height="22" fill="#000000"/>
+<text x="80" y="234" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="120" lengthAdjust="spacingAndGlyphs">  &quot;steps&quot;: [</text>
+<rect x="200" y="218" width="1020" height="22" fill="#000000"/>
+<rect x="20" y="240" width="20" height="22" fill="#000000"/>
+<rect x="40" y="240" width="40" height="22" fill="#000000"/>
+<rect x="80" y="240" width="50" height="22" fill="#000000"/>
+<text x="80" y="256" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="50" lengthAdjust="spacingAndGlyphs">    {</text>
+<rect x="130" y="240" width="1090" height="22" fill="#000000"/>
+<rect x="20" y="262" width="20" height="22" fill="#000000"/>
+<rect x="40" y="262" width="40" height="22" fill="#000000"/>
+<rect x="80" y="262" width="210" height="22" fill="#000000"/>
+<text x="80" y="278" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="210" lengthAdjust="spacingAndGlyphs">      &quot;id&quot;: &quot;review&quot;,</text>
+<rect x="290" y="262" width="930" height="22" fill="#000000"/>
+<rect x="20" y="284" width="20" height="22" fill="#000000"/>
+<rect x="40" y="284" width="40" height="22" fill="#000000"/>
+<rect x="80" y="284" width="370" height="22" fill="#000000"/>
+<text x="80" y="300" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="370" lengthAdjust="spacingAndGlyphs">      &quot;title&quot;: &quot;Review checkout flow&quot;</text>
+<rect x="450" y="284" width="770" height="22" fill="#000000"/>
+<rect x="20" y="306" width="20" height="22" fill="#000000"/>
+<rect x="40" y="306" width="40" height="22" fill="#000000"/>
+<rect x="80" y="306" width="60" height="22" fill="#000000"/>
+<text x="80" y="322" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="60" lengthAdjust="spacingAndGlyphs">    },</text>
+<rect x="140" y="306" width="1080" height="22" fill="#000000"/>
+<rect x="20" y="328" width="20" height="22" fill="#000000"/>
+<rect x="40" y="328" width="40" height="22" fill="#000000"/>
+<rect x="80" y="328" width="360" height="22" fill="#000000"/>
+<text x="80" y="344" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="360" lengthAdjust="spacingAndGlyphs">invocation · 1–8/18 · PgUp PgDn page</text>
+<rect x="440" y="328" width="780" height="22" fill="#000000"/>
+<rect x="20" y="350" width="20" height="22" fill="#000000"/>
+<rect x="40" y="350" width="10" height="22" fill="#000000"/>
+<text x="40" y="366" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">▼</text>
+<rect x="50" y="350" width="10" height="22" fill="#000000"/>
+<rect x="60" y="350" width="10" height="22" fill="#000000"/>
+<text x="60" y="366" fill="#9ba3b3" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">❯</text>
+<rect x="70" y="350" width="10" height="22" fill="#000000"/>
+<rect x="80" y="350" width="50" height="22" fill="#000000"/>
+<text x="80" y="366" fill="#9ba3b3" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="50" lengthAdjust="spacingAndGlyphs">shell</text>
+<rect x="130" y="350" width="290" height="22" fill="#000000"/>
+<text x="130" y="366" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="290" lengthAdjust="spacingAndGlyphs">  go test ./internal/checkout</text>
+<rect x="420" y="350" width="600" height="22" fill="#000000"/>
+<rect x="1020" y="350" width="120" height="22" fill="#000000"/>
+<text x="1020" y="366" fill="#49de80" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="120" lengthAdjust="spacingAndGlyphs">✓ tests pass</text>
+<rect x="1140" y="350" width="30" height="22" fill="#000000"/>
+<text x="1140" y="366" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" font-style="italic" xml:space="preserve" textLength="30" lengthAdjust="spacingAndGlyphs"> · </text>
+<rect x="1170" y="350" width="30" height="22" fill="#000000"/>
+<text x="1170" y="366" fill="#e2c08d" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="30" lengthAdjust="spacingAndGlyphs">4ms</text>
+<rect x="1200" y="350" width="20" height="22" fill="#000000"/>
+<rect x="20" y="372" width="20" height="22" fill="#000000"/>
+<rect x="40" y="372" width="40" height="22" fill="#000000"/>
+<text x="40" y="388" fill="#232328" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="40" lengthAdjust="spacingAndGlyphs">  ⎿ </text>
+<rect x="80" y="372" width="200" height="22" fill="#000000"/>
+<text x="80" y="388" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="200" lengthAdjust="spacingAndGlyphs">invocation · command</text>
+<rect x="280" y="372" width="940" height="22" fill="#000000"/>
+<rect x="20" y="394" width="20" height="22" fill="#000000"/>
+<rect x="40" y="394" width="40" height="22" fill="#000000"/>
+<rect x="80" y="394" width="270" height="22" fill="#000000"/>
+<text x="80" y="410" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="270" lengthAdjust="spacingAndGlyphs">go test ./internal/checkout</text>
+<rect x="350" y="394" width="870" height="22" fill="#000000"/>
+<rect x="20" y="416" width="20" height="22" fill="#000000"/>
+<rect x="40" y="416" width="40" height="22" fill="#000000"/>
+<rect x="80" y="416" width="60" height="22" fill="#000000"/>
+<text x="80" y="432" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="60" lengthAdjust="spacingAndGlyphs">result</text>
+<rect x="140" y="416" width="1080" height="22" fill="#000000"/>
+<rect x="20" y="438" width="20" height="22" fill="#000000"/>
+<rect x="40" y="438" width="40" height="22" fill="#000000"/>
+<rect x="80" y="438" width="200" height="22" fill="#000000"/>
+<text x="80" y="454" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="200" lengthAdjust="spacingAndGlyphs">ok  checkout  0.042s</text>
+<rect x="280" y="438" width="940" height="22" fill="#000000"/>
+<rect x="20" y="460" width="1200" height="22" fill="#000000"/>
+<rect x="20" y="482" width="1200" height="22" fill="#0e0e11"/>
+<rect x="20" y="504" width="10" height="22" fill="#0e0e11"/>
+<rect x="30" y="504" width="850" height="22" fill="#0e0e11"/>
+<text x="30" y="520" fill="#f3f3f5" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="850" lengthAdjust="spacingAndGlyphs">  The checkout flow preserves the cart on payment failure. All checkout tests passed.</text>
+<rect x="880" y="504" width="10" height="22" fill="#0e0e11"/>
+<rect x="890" y="504" width="330" height="22" fill="#0e0e11"/>
+<rect x="20" y="526" width="1200" height="22" fill="#0e0e11"/>
+<rect x="20" y="548" width="1200" height="22" fill="#000000"/>
+<rect x="20" y="570" width="730" height="22" fill="#000000"/>
+<text x="20" y="586" fill="#b3b3bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" font-style="italic" xml:space="preserve" textLength="730" lengthAdjust="spacingAndGlyphs">· tip: click a step to inspect its invocation and result · ^E expands all</text>
+<rect x="750" y="570" width="470" height="22" fill="#000000"/>
+<rect x="20" y="592" width="1200" height="22" fill="#000000"/>
+<rect x="20" y="614" width="20" height="22" fill="#000000"/>
+<rect x="40" y="614" width="10" height="22" fill="#000000"/>
+<text x="40" y="630" fill="#e2c08d" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">|</text>
+<rect x="50" y="614" width="10" height="22" fill="#000000"/>
+<rect x="60" y="614" width="90" height="22" fill="#000000"/>
+<text x="60" y="630" fill="#fde047" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="90" lengthAdjust="spacingAndGlyphs">composing</text>
+<rect x="150" y="614" width="140" height="22" fill="#000000"/>
+<text x="150" y="630" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="140" lengthAdjust="spacingAndGlyphs"> · running 12s</text>
+<rect x="290" y="614" width="930" height="22" fill="#000000"/>
+<rect x="20" y="636" width="1200" height="22" fill="#000000"/>
+<text x="20" y="652" fill="#7e7e88" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="1200" lengthAdjust="spacingAndGlyphs">╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮</text>
+<rect x="20" y="658" width="10" height="22" fill="#000000"/>
+<text x="20" y="674" fill="#7e7e88" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<rect x="30" y="658" width="10" height="22" fill="#000000"/>
+<rect x="40" y="658" width="10" height="22" fill="#000000"/>
+<rect x="50" y="658" width="10" height="22" fill="#000000"/>
+<text x="50" y="674" fill="#f3f3f5" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">D</text>
+<rect x="60" y="658" width="170" height="22" fill="#000000"/>
+<text x="60" y="674" fill="#f3f3f5" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="170" lengthAdjust="spacingAndGlyphs">escribe the work…</text>
+<rect x="230" y="658" width="980" height="22" fill="#000000"/>
+<rect x="1210" y="658" width="10" height="22" fill="#000000"/>
+<text x="1210" y="674" fill="#7e7e88" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<rect x="20" y="680" width="1200" height="22" fill="#000000"/>
+<text x="20" y="696" fill="#7e7e88" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="1200" lengthAdjust="spacingAndGlyphs">╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
+<rect x="20" y="702" width="20" height="22" fill="#000000"/>
+<rect x="40" y="702" width="80" height="22" fill="#000000"/>
+<text x="40" y="718" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" xml:space="preserve" textLength="80" lengthAdjust="spacingAndGlyphs">composer</text>
+<rect x="120" y="702" width="30" height="22" fill="#000000"/>
+<text x="120" y="718" fill="#232328" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="30" lengthAdjust="spacingAndGlyphs"> · </text>
+<rect x="150" y="702" width="20" height="22" fill="#000000"/>
+<text x="150" y="718" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" xml:space="preserve" textLength="20" lengthAdjust="spacingAndGlyphs">^X</text>
+<rect x="170" y="702" width="50" height="22" fill="#000000"/>
+<text x="170" y="718" fill="#7e7e88" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="50" lengthAdjust="spacingAndGlyphs"> stop</text>
+<rect x="220" y="702" width="30" height="22" fill="#000000"/>
+<text x="220" y="718" fill="#232328" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="30" lengthAdjust="spacingAndGlyphs"> · </text>
+<rect x="250" y="702" width="10" height="22" fill="#000000"/>
+<text x="250" y="718" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" xml:space="preserve" textLength="10" lengthAdjust="spacingAndGlyphs">▼</text>
+<rect x="260" y="702" width="80" height="22" fill="#000000"/>
+<text x="260" y="718" fill="#7e7e88" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="80" lengthAdjust="spacingAndGlyphs"> details</text>
+<rect x="340" y="702" width="650" height="22" fill="#000000"/>
+<rect x="990" y="702" width="20" height="22" fill="#000000"/>
+<text x="990" y="718" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" xml:space="preserve" textLength="20" lengthAdjust="spacingAndGlyphs">F1</text>
+<rect x="1010" y="702" width="80" height="22" fill="#000000"/>
+<text x="1010" y="718" fill="#7e7e88" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="80" lengthAdjust="spacingAndGlyphs"> help · </text>
+<rect x="1090" y="702" width="20" height="22" fill="#000000"/>
+<text x="1090" y="718" fill="#a1a1aa" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" xml:space="preserve" textLength="20" lengthAdjust="spacingAndGlyphs">^K</text>
+<rect x="1110" y="702" width="90" height="22" fill="#000000"/>
+<text x="1110" y="718" fill="#7e7e88" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="400" xml:space="preserve" textLength="90" lengthAdjust="spacingAndGlyphs"> commands</text>
+<rect x="1200" y="702" width="20" height="22" fill="#000000"/>
+</svg>

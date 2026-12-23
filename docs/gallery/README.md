@@ -1,6 +1,7 @@
 # Terminal showcase
 
-The four SVGs are derived from Bodek's actual `Model.View()` via
+The five SVGs (`ember-dark`, `ember-light`, `obsidian`, `high-contrast`,
+`classic`) are derived from Bodek's actual `Model.View()` via
 `TestTerminalWorkflowLayouts`, with synthetic checkout-review data. They are
 rendered terminal fixtures, not screenshots of live provider execution.
 Theme colors come from ANSI output; the SVG supplies a matching terminal

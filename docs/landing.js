@@ -1,4 +1,4 @@
-// Progressive enhancement: all examples remain visible without JavaScript.
+// Progressive enhancement: all themes and examples remain visible without JavaScript.
 (() => {
   document.querySelectorAll('[data-tabset]').forEach(group => {
     const list = group.querySelector('[role="tablist"]');
@@ -39,10 +39,14 @@
       try {
         await navigator.clipboard.writeText(code.textContent);
         button.textContent = 'Copied';
+        if (button.classList) button.classList.add('copied');
       } catch {
         button.textContent = 'Select code to copy';
       }
-      setTimeout(() => { button.textContent = 'Copy'; }, 2000);
+      setTimeout(() => {
+        button.textContent = 'Copy';
+        if (button.classList) button.classList.remove('copied');
+      }, 2000);
     });
   });
 })();

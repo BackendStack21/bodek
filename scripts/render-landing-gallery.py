@@ -9,8 +9,13 @@ import sys
 import unicodedata
 from pathlib import Path
 
-THEMES = {'ember-dark': ('#101114', '#E7E9EE'), 'ember-light': ('#FAF8F2', '#22252C'),
-          'high-contrast': ('#000000', '#FFFFFF'), 'classic': ('#111118', '#E5E7EB')}
+THEMES = {
+    'ember-dark': ('#101114', '#E7E9EE'),
+    'ember-light': ('#FAF8F2', '#22252C'),
+    'obsidian': ('#000000', '#F4F4F5'),
+    'high-contrast': ('#000000', '#FFFFFF'),
+    'classic': ('#111118', '#E5E7EB'),
+}
 ESC = re.compile(r'\x1b\[([0-9;]*)m')
 
 def cells(text):
@@ -24,7 +29,7 @@ def render(source, background, foreground):
            '<title>Bodek terminal layout — synthetic checkout review session</title>',
            f'<rect width="100%" height="100%" fill="{background}"/>']
     for row, line in enumerate(lines):
-        fg, bg, bold, column = foreground, None, False, 0
+        fg, bg, bold, dim, italic, column = foreground, None, False, False, False, 0
         parts = ESC.split(line)
         for i, part in enumerate(parts):
             if i % 2:
@@ -32,9 +37,12 @@ def render(source, background, foreground):
                 j = 0
                 while j < len(codes):
                     code = codes[j]
-                    if code == 0: fg, bg, bold = foreground, None, False
+                    if code == 0: fg, bg, bold, dim, italic = foreground, None, False, False, False
                     elif code == 1: bold = True
-                    elif code == 22: bold = False
+                    elif code == 2: dim = True
+                    elif code == 3: italic = True
+                    elif code == 22: bold = dim = False
+                    elif code == 23: italic = False
                     elif code == 39: fg = foreground
                     elif code == 49: bg = None
                     elif code in (38, 48) and codes[j + 1:j + 2] == [2]:
@@ -49,7 +57,10 @@ def render(source, background, foreground):
             x, y = 20 + column * 10, 20 + row * 22
             if bg and count: out.append(f'<rect x="{x}" y="{y}" width="{count * 10}" height="22" fill="{bg}"/>')
             if part.strip():
-                out.append(f'<text x="{x}" y="{y + 16}" fill="{fg}" font-family="monospace" font-size="16" font-weight="{700 if bold else 400}" xml:space="preserve" textLength="{count * 10}" lengthAdjust="spacingAndGlyphs">{html.escape(part)}</text>')
+                extra = ''
+                if dim: extra += ' opacity="0.72"'
+                if italic: extra += ' font-style="italic"'
+                out.append(f'<text x="{x}" y="{y + 16}" fill="{fg}" font-family="\'JetBrains Mono\', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="{700 if bold else 400}"{extra} xml:space="preserve" textLength="{count * 10}" lengthAdjust="spacingAndGlyphs">{html.escape(part)}</text>')
             column += count
     return '\n'.join(out + ['</svg>'])
 
@@ -57,5 +68,5 @@ if __name__ == '__main__':
     target = Path(__file__).resolve().parents[1] / 'docs/gallery'
     target.mkdir(exist_ok=True)
     for name, (bg, fg) in THEMES.items():
-        source = (Path(sys.argv[1]) / f'{name}-120-true.ansi').read_text()
+        source = (Path(sys.argv[1]) / f'{name}-120x32-true.ansi').read_text()
         (target / f'{name}.svg').write_text(render(source, bg, fg))

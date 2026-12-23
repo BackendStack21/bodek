@@ -27,8 +27,8 @@ func TestTerminalWorkflowLayouts(t *testing.T) {
 					t.Run(name, func(t *testing.T) {
 						m := newTestModel()
 						m.th = themeFrom(paletteByName(themeName))
-						m.bodekVersion = "v1.11.2"
-						m.odekVersion = "v2.14.0"
+						m.bodekVersion = "v1.24.0"
+						m.odekVersion = "v2.38.6"
 						m.model = "deepseek-v4-flash"
 						m.sandbox = true
 						m.opts.CWD = "/workspace/payments"
