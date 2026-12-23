@@ -40,7 +40,7 @@ func TestDisarmedRuneFallsThroughToComposer(t *testing.T) {
 	}
 }
 
-// lowercase n is next (vim/less reflex), never query corruption.
+// ctrl+n advances to the next match while lowercase n stays searchable query text.
 func TestFindNextBinding(t *testing.T) {
 	m := newTestModel()
 	m.msgs = append(m.msgs,
@@ -51,16 +51,24 @@ func TestFindNextBinding(t *testing.T) {
 	for _, r := range "alpha" {
 		m.Update(key(string(r)))
 	}
-	if len(m.find.matches) == 0 {
-		t.Fatal("no matches indexed")
+	if len(m.find.matches) != 2 {
+		t.Fatalf("matches = %d, want 2", len(m.find.matches))
 	}
-	start := m.find.sel
-	m.Update(key("n"))
-	if m.find.sel != start+1 {
-		t.Errorf("n did not advance the match: sel %d -> %d", start, m.find.sel)
+	m.Update(key("ctrl+n"))
+	if !m.find.jumped || m.find.sel != 0 {
+		t.Errorf("first ctrl+n landed on sel=%d jumped=%v, want 0/true", m.find.sel, m.find.jumped)
+	}
+	m.Update(key("ctrl+n"))
+	if m.find.sel != 1 {
+		t.Errorf("second ctrl+n did not advance: sel=%d, want 1", m.find.sel)
 	}
 	if string(m.find.query) != "alpha" {
-		t.Errorf("n corrupted the query: %q", string(m.find.query))
+		t.Errorf("ctrl+n corrupted the query: %q", string(m.find.query))
+	}
+	// Lowercase n must type into the query (searching "main", "nil", "json", "token").
+	m.Update(key("n"))
+	if string(m.find.query) != "alphan" {
+		t.Errorf("lowercase n did not type into query: %q", string(m.find.query))
 	}
 }
 

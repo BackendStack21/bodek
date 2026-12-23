@@ -84,9 +84,9 @@ func TestFindEnterJumpsSequentially(t *testing.T) {
 	if second <= first {
 		t.Errorf("second enter did not advance: %d then %d", first, second)
 	}
-	m.Update(key("N"))
+	m.Update(key("ctrl+p"))
 	if m.vp.YOffset != first {
-		t.Errorf("N did not go back: %d want %d", m.vp.YOffset, first)
+		t.Errorf("ctrl+p did not go back: %d want %d", m.vp.YOffset, first)
 	}
 }
 

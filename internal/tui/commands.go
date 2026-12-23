@@ -294,6 +294,9 @@ func (m *Model) switchTheme(name string) tea.Cmd {
 	m.ta.BlurredStyle.Placeholder = m.th.inputPlaceholder
 	m.logoCache = "" // the banner gradient is palette-dependent
 	m.canvasSGRValid = false
+	m.canvasReplacer = nil
+	m.cardBGValid = false
+	m.ruleWidth = 0
 	m.glamWrap = -1 // palette changed — force a glamour rebuild on resize
 	// Raw cards are point-in-time snapshots and never go through glamour
 	// (resize skips them) — the /help card must still follow the palette, so

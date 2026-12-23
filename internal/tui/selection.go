@@ -102,11 +102,18 @@ func (m *Model) inTranscript(y int) bool {
 	return y >= headerHeight && y < headerHeight+m.vp.Height
 }
 
-// contentLines is the transcript as rendered rows, split once per rebuild.
+// contentLines is the transcript as rendered rows, built lazily only when
+// needed (selection, links). When a test injects m.vpContent directly it
+// splits that; otherwise it shares transcriptVP's line slices.
 func (m *Model) contentLines() []string {
-	if m.vpLines == nil {
-		m.vpLines = strings.Split(m.vpContent, "\n")
+	if m.vpLines != nil {
+		return m.vpLines
 	}
+	if m.vpContent != "" {
+		m.vpLines = strings.Split(m.vpContent, "\n")
+		return m.vpLines
+	}
+	m.vpLines = m.vp.AllLines()
 	return m.vpLines
 }
 
@@ -164,9 +171,57 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case msg.Action == tea.MouseActionRelease && m.press.down:
 		return m.mouseReleased()
 	}
+	// Route wheel scrolling to the topmost active overlay before the transcript,
+	// unless the user is actively dragging a transcript selection.
+	if (msg.Button == tea.MouseButtonWheelUp || msg.Button == tea.MouseButtonWheelDown) && (!m.sel.dragging || m.sel.screen) {
+		up := msg.Button == tea.MouseButtonWheelUp
+		switch {
+		case m.pal.open:
+			if n := len(m.pal.items); n > 0 {
+				if up {
+					m.pal.sel = max(m.pal.sel-1, 0)
+				} else {
+					m.pal.sel = min(m.pal.sel+1, n-1)
+				}
+			}
+			return m, nil
+		case m.panelDetail && mgmtPanel(m.panel):
+			if up {
+				m.detailScroll = max(m.detailScroll-3, 0)
+			} else {
+				m.detailScroll = min(m.detailScroll+3, m.detailMaxScroll())
+			}
+			return m, nil
+		case m.panel != panelNone:
+			if n := m.panelLen(); n > 0 {
+				if up {
+					m.panelSel = max(m.panelSel-1, 0)
+				} else {
+					m.panelSel = min(m.panelSel+1, n-1)
+				}
+			}
+			return m, nil
+		case m.popover:
+			if up {
+				m.popScroll = max(m.popScroll-3, 0)
+			} else {
+				m.popScroll = min(m.popScroll+3, m.popoverMaxScroll())
+			}
+			return m, nil
+		case m.ac.open:
+			if n := len(m.ac.items); n > 0 {
+				if up {
+					m.ac.sel = max(m.ac.sel-1, 0)
+				} else {
+					m.ac.sel = min(m.ac.sel+1, n-1)
+				}
+			}
+			return m, nil
+		}
+	}
 	var cmd tea.Cmd
 	m.vp, cmd = m.vp.Update(msg)
-	m.relayout()
+	m.syncPinnedLayout()
 	if m.sel.dragging && !m.sel.screen {
 		// A wheel turn mid-drag moves the text under a still pointer.
 		m.sel.head = m.selPointAt(m.press.dx, m.press.dy)
@@ -306,6 +361,27 @@ func (m *Model) mouseClick(x, y int) (tea.Model, tea.Cmd) {
 		m.refresh()
 		return m, nil
 	}
+	// Clicking the footer row when scrolled up jumps straight to the latest
+	// output ("↓ new output" / "^G latest"), only when the normal footer owns it.
+	if y == m.height-1 && m.panel == panelNone && !m.popover && !m.pal.open && !m.find.open &&
+		m.curApproval() == nil && m.clarify == nil && m.confirm == confirmNone && !m.qfocus &&
+		!m.validInspect() && !m.vp.AtBottom() {
+		m.vp.GotoBottom()
+		m.syncPinnedLayout()
+		return m, nil
+	}
+	// Clicking the shelf row unfolds the folded queue chip when prompts wait.
+	if m.shelfVisible() && !m.inspectChrome() && !m.pal.open && !m.find.open && m.clarify == nil &&
+		m.panel == panelNone && !m.popover && !m.qfocus && len(m.queue) > 0 && m.curApproval() == nil {
+		shelfY := m.height - footerHeight - (m.ta.Height() + 2) - 1
+		if y == shelfY {
+			m.qfocus = true
+			m.qsel = clampSel(m.qsel, len(m.queue))
+			m.relayout()
+			m.refresh()
+			return m, nil
+		}
+	}
 	if !m.inTranscript(y) {
 		return m, nil
 	}
@@ -323,6 +399,18 @@ func (m *Model) mouseClick(x, y int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if msgIdx, stepIdx, ok := m.stepAtLine(line); ok {
+		s := &m.msgs[msgIdx].steps[stepIdx]
+		if s.expanded && !m.expandAll {
+			s.expanded = false
+			s.detailOffset = 0
+			clearStepBlockCache(s)
+			m.invalidateMsgBlock(msgIdx)
+			if m.inspect != nil && m.inspect.msgIdx == msgIdx && m.inspect.stepIdx == stepIdx {
+				m.clearInspect()
+			}
+			m.refresh()
+			return m, nil
+		}
 		m.openInspectStep(msgIdx, stepIdx)
 		return m, nil
 	}
@@ -412,13 +500,17 @@ func (m *Model) selLines() []string {
 	return m.contentLines()
 }
 
-// transcriptView is the viewport with a transcript selection painted on.
+// transcriptView is the viewport with a transcript selection (or active
+// find-bar match highlight) painted on.
 func (m *Model) transcriptView() string {
 	body := m.vp.View()
-	if !m.sel.on || m.sel.screen {
-		return body
+	if m.sel.on && !m.sel.screen {
+		return paintSelection(body, m.sel, m.vp.YOffset)
 	}
-	return paintSelection(body, m.sel, m.vp.YOffset)
+	if m.find.open && len(m.find.query) > 0 {
+		return highlightFindBlock(body, string(m.find.query))
+	}
+	return body
 }
 
 // screenSelection paints a screen-space selection onto the composed frame.
@@ -432,23 +524,27 @@ func (m *Model) screenSelection(frame string) string {
 // paintSelection highlights the range on a block of rows whose first row
 // is line `first` in the selection's space.
 func paintSelection(block string, s selection, first int) string {
-	_, b := s.ordered()
+	a, b := s.ordered()
 	rows := strings.Split(block, "\n")
 	for i, row := range rows {
 		line := first + i
+		if line < a.line || line > b.line {
+			continue
+		}
 		w := ansi.StringWidth(strings.TrimRight(ansi.Strip(row), " "))
 		c0, c1, ok := s.span(line, w)
 		if !ok {
 			continue
 		}
+		rowW := ansi.StringWidth(row)
 		if c1 <= c0 {
-			if line == b.line || c0 >= ansi.StringWidth(row) {
+			if line == b.line || c0 >= rowW {
 				continue
 			}
 			c1 = c0 + 1 // one cell marks the line break the range carries
 		}
-		c0, c1 = snapCells(row, c0, c1)
-		rows[i] = highlightCells(row, c0, c1)
+		c0, c1 = snapCellsW(row, rowW, c0, c1)
+		rows[i] = highlightCellsW(row, rowW, c0, c1)
 	}
 	return strings.Join(rows, "\n")
 }
@@ -457,7 +553,10 @@ func paintSelection(block string, s selection, first int) string {
 // two-cell character takes the character, so the paint and the copy agree
 // and a row never changes width.
 func snapCells(row string, c0, c1 int) (int, int) {
-	w := ansi.StringWidth(row)
+	return snapCellsW(row, ansi.StringWidth(row), c0, c1)
+}
+
+func snapCellsW(row string, w, c0, c1 int) (int, int) {
 	if c0 < w {
 		c0 = min(c0, ansi.StringWidth(ansi.Cut(row, 0, c0)))
 	}
@@ -470,6 +569,10 @@ func snapCells(row string, c0, c1 int) (int, int) {
 // highlightCells repaints cells [c0, c1) of a styled row in reverse video.
 // The run is stripped first: an embedded reset would end the highlight.
 func highlightCells(row string, c0, c1 int) string {
+	return highlightCellsW(row, ansi.StringWidth(row), c0, c1)
+}
+
+func highlightCellsW(row string, w, c0, c1 int) string {
 	left := ansi.Cut(row, 0, c0)
 	if pad := c0 - ansi.StringWidth(left); pad > 0 {
 		left += strings.Repeat(" ", pad)
@@ -479,7 +582,7 @@ func highlightCells(row string, c0, c1 int) string {
 		mid += strings.Repeat(" ", pad)
 	}
 	out := left + selOn + mid + selOff
-	if w := ansi.StringWidth(row); c1 < w {
+	if c1 < w {
 		out += ansi.Cut(row, c1, w) // carries the styles active at c1
 	}
 	return out

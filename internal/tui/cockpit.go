@@ -73,30 +73,31 @@ func (m *Model) handlePopoverKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up", "ctrl+p", "k":
 		m.popScroll = max(m.popScroll-1, 0)
 	case "down", "ctrl+n", "j":
-		m.popScroll++ // clamped against the card height when drawn
+		m.popScroll = min(m.popScroll+1, m.popoverMaxScroll())
 	case "pgup", "ctrl+u":
 		m.popScroll = max(m.popScroll-popoverPage(m.vp.Height), 0)
 	case "pgdown", "ctrl+d":
-		m.popScroll += popoverPage(m.vp.Height)
-	case "ctrl+g":
-		m.popScroll = 1 << 20
+		m.popScroll = min(m.popScroll+popoverPage(m.vp.Height), m.popoverMaxScroll())
+	case "home":
+		m.popScroll = 0
+	case "end", "ctrl+g":
+		m.popScroll = m.popoverMaxScroll()
 	}
-	m.refresh()
 	return m, nil
 }
 
-// popoverView renders the cockpit card sized to the transcript area. The card
-// hugs its content; h is only a maximum, past which the body scrolls.
-func (m *Model) popoverView(w, h int) string {
+func (m *Model) popoverMaxScroll() int {
+	lines := m.popoverLines(m.width)
+	visible := max(m.vp.Height-4, 1)
+	return max(len(lines)-visible, 0)
+}
+
+func (m *Model) popoverLines(w int) []string {
 	th := m.th
 	var b strings.Builder
 	b.WriteString(th.acTitle.Render("⬡ cockpit"))
-	// Same framed-card contract as the composer: Width(term-2) leaves
-	// term-4 of text — the rule fills it so the right edge stays flush.
 	b.WriteString("\n" + th.rule.Render(strings.Repeat("─", boxInner(w))))
 
-	// Every label/value section shares one label column so values line up
-	// across the server, budget, and lifetime cards.
 	sections := []cockpitSection{
 		{"server", m.cockpitServerRows()},
 		{"budget", m.cockpitBudgetRows()},
@@ -105,21 +106,30 @@ func (m *Model) popoverView(w, h int) string {
 		sections = append(sections, cockpitSection{"lifetime", m.cockpitLifetimeRows()})
 	}
 	gutter := cockpitGutter(sections)
-	for _, s := range sections {
+	for i, s := range sections {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
 		b.WriteString("\n" + m.cockpitRows(s.title, s.rows, gutter))
 	}
-	// The session section renders un-boxed — no nested card inside a card.
 	b.WriteString("\n\n" + m.sessionBlock(true, gutter+cockpitValueOffset))
+	return strings.Split(b.String(), "\n")
+}
 
-	// Window the card to the transcript area (the box height is only a
-	// maximum): the hint row stays pinned, the rest scrolls.
-	lines := strings.Split(b.String(), "\n")
+// popoverView renders the cockpit card sized to the transcript area. The card
+// hugs its content; h is only a maximum, past which the body scrolls.
+func (m *Model) popoverView(w, h int) string {
+	th := m.th
+	lines := m.popoverLines(w)
+	total := len(lines)
 	visible := max(h-4, 1)
-	m.popScroll = min(max(m.popScroll, 0), max(len(lines)-visible, 0))
-	if len(lines) > visible {
+	m.popScroll = min(max(m.popScroll, 0), max(total-visible, 0))
+	hint := "r refresh · esc close"
+	if total > visible {
 		lines = lines[m.popScroll : m.popScroll+visible]
+		hint = fmt.Sprintf("↑↓ scroll · lines %d–%d/%d · r refresh · esc close", m.popScroll+1, m.popScroll+visible, total)
 	}
-	lines = append(lines, "", th.acDetail.Render("r refresh · esc close"))
+	lines = append(lines, "", th.acDetail.Render(truncate(hint, boxInner(w))))
 
 	return th.acBox.Width(boxWidth(w)).MaxHeight(h).Render(strings.Join(lines, "\n"))
 }

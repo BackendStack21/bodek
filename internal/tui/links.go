@@ -194,6 +194,9 @@ func (m *Model) linkAt(line, col int) (link string, unsure bool) {
 		flat.WriteString(body)
 	}
 	run := flat.String()
+	if !strings.Contains(run, "://") {
+		return "", false
+	}
 	rowOf := func(off int) int { // the last row that starts at or before off
 		r := 0
 		for r+1 < len(rows) && rows[r+1].start <= off {
@@ -471,7 +474,7 @@ func (m *Model) linkDialog() string {
 	if room := max(inner-5, 1); ansi.StringWidth(host) > room {
 		host = ansi.TruncateLeft(host, ansi.StringWidth(host)-room+1, "…")
 	}
-	must := []string{th.acDim.Render("host ") + th.acSel.Render(host)}
+	must := []string{th.statsLabel.Render("host ") + th.acSel.Render(host)}
 	for _, w := range l.warn {
 		must = append(must, th.badgeDanger.Render(truncate("⚠ "+w, inner)))
 	}

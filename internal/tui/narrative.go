@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ── thinking intent rail ────────────────────────────────────────────────────
@@ -20,24 +21,31 @@ type sentSpan struct {
 	complete   bool // ended on .!? ; false = still-growing tail
 }
 
-// sentenceSpans splits s on `.!?` followed by whitespace or EOF.
+// sentenceSpans splits s on `.!?` followed by whitespace or EOF using byte
+// offsets so joinSpans slices s zero-copy without []rune conversions.
 func sentenceSpans(s string) []sentSpan {
-	rs := []rune(s)
 	var spans []sentSpan
 	start := 0
-	for i := 0; i < len(rs); i++ {
-		if rs[i] != '.' && rs[i] != '!' && rs[i] != '?' {
-			continue
+	for i := 0; i < len(s); {
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		next := i + sz
+		if r == '.' || r == '!' || r == '?' {
+			if next == len(s) {
+				spans = append(spans, sentSpan{start, next, true})
+				start = next
+			} else {
+				nr, _ := utf8.DecodeRuneInString(s[next:])
+				if unicode.IsSpace(nr) {
+					spans = append(spans, sentSpan{start, next, true})
+					start = next
+				}
+			}
 		}
-		if i+1 < len(rs) && !unicode.IsSpace(rs[i+1]) {
-			continue // abbreviation / decimal
-		}
-		spans = append(spans, sentSpan{start, i + 1, true})
-		start = i + 1
+		i = next
 	}
-	if start < len(rs) {
-		if tail := strings.TrimSpace(string(rs[start:])); tail != "" {
-			spans = append(spans, sentSpan{start, len(rs), false})
+	if start < len(s) {
+		if strings.TrimSpace(s[start:]) != "" {
+			spans = append(spans, sentSpan{start, len(s), false})
 		}
 	}
 	return spans
@@ -47,8 +55,7 @@ func joinSpans(s string, spans []sentSpan) string {
 	if len(spans) == 0 {
 		return ""
 	}
-	rs := []rune(s)
-	return strings.TrimSpace(string(rs[spans[0].start:spans[len(spans)-1].end]))
+	return strings.TrimSpace(s[spans[0].start:spans[len(spans)-1].end])
 }
 
 // lastSentences returns the last n sentences of s, preserving internal
@@ -189,6 +196,88 @@ type receipt struct {
 	dels    int
 	hasDiff bool
 	tests   string // "✓" / "✗" / ""
+}
+
+// receiptFor incrementally caches completed-step diff/test receipt stats on
+// m.msgs[msgIdx] so 16 Hz streaming flushes never re-scan immutable steps.
+func (m *Model) receiptFor(msgIdx int, msg message) receipt {
+	if msgIdx < 0 || msgIdx >= len(m.msgs) {
+		return scanReceipt(msg)
+	}
+	mp := &m.msgs[msgIdx]
+	// Count contiguous completed steps from the start; if steps shrank or
+	// were replaced, reset the cache.
+	if mp.receiptSteps > len(mp.steps) {
+		mp.receiptSteps = 0
+		mp.receiptCache = receipt{}
+		mp.receiptFiles = nil
+	}
+	for mp.receiptSteps < len(mp.steps) && mp.steps[mp.receiptSteps].done {
+		s := mp.steps[mp.receiptSteps]
+		mp.receiptSteps++
+		if retiredTool(s.name) {
+			continue
+		}
+		if p := touchedPath(s.name, s.arg); p != "" {
+			if mp.receiptFiles == nil {
+				mp.receiptFiles = map[string]struct{}{}
+			}
+			mp.receiptFiles[p] = struct{}{}
+			mp.receiptCache.files = len(mp.receiptFiles)
+		}
+		if a, d, ok := diffStatOf(s.result); ok {
+			mp.receiptCache.adds += a
+			mp.receiptCache.dels += d
+			mp.receiptCache.hasDiff = true
+		}
+		if !isShellTool(s.name) {
+			continue
+		}
+		if sum, ok := testSummary(s.result); ok {
+			if strings.HasPrefix(sum, "✗") || s.isErr {
+				mp.receiptCache.tests = "✗"
+			} else if mp.receiptCache.tests != "✗" {
+				mp.receiptCache.tests = "✓"
+			}
+		}
+	}
+	r := mp.receiptCache
+	// Fold any trailing in-flight steps (or steps completed out-of-order after an
+	// in-flight step) without mutating the contiguous completed prefix cache.
+	if mp.receiptSteps < len(mp.steps) {
+		var extraFiles map[string]struct{}
+		for i := mp.receiptSteps; i < len(mp.steps); i++ {
+			s := mp.steps[i]
+			if retiredTool(s.name) {
+				continue
+			}
+			if p := touchedPath(s.name, s.arg); p != "" {
+				if _, seen := mp.receiptFiles[p]; !seen {
+					if extraFiles == nil {
+						extraFiles = map[string]struct{}{}
+					}
+					extraFiles[p] = struct{}{}
+				}
+			}
+			if a, d, ok := diffStatOf(s.result); ok {
+				r.adds += a
+				r.dels += d
+				r.hasDiff = true
+			}
+			if !isShellTool(s.name) {
+				continue
+			}
+			if sum, ok := testSummary(s.result); ok {
+				if strings.HasPrefix(sum, "✗") || s.isErr {
+					r.tests = "✗"
+				} else if r.tests != "✗" {
+					r.tests = "✓"
+				}
+			}
+		}
+		r.files += len(extraFiles)
+	}
+	return r
 }
 
 func scanReceipt(msg message) receipt {

@@ -27,15 +27,18 @@ func TestEmberThemeReadability(t *testing.T) {
 	}{
 		{"ember-dark", emberDark, string(emberDark.surface)},
 		{"ember-light", emberLight, string(emberLight.surface)},
+		{"ember-light canvas", emberLight, string(emberLight.canvas)},
 		{"high-contrast", emberHighContrast, "#000000"},
 		{"obsidian", obsidian, string(obsidian.surface)},
 		{"obsidian canvas", obsidian, string(obsidian.canvas)},
+		{"classic", classic, string(classic.surface)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			for name, fg := range map[string]lipgloss.Color{
 				"answer text":      tc.p.text,
 				"secondary labels": tc.p.muted,
+				"faint metadata":   tc.p.faint,
 				"tool output":      tc.p.bodyText,
 				"focused text":     tc.p.accentHi,
 				"machine elements": tc.p.steel,

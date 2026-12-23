@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unsafe"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -159,11 +160,12 @@ func (m *Model) handleEvent(ev client.Event) (tea.Model, tea.Cmd) {
 		if i := m.cur(); i >= 0 {
 			msg := &m.msgs[i]
 			if n := len(msg.items); n > 0 && msg.items[n-1].thinking {
-				msg.items[n-1].text += sanitize(ev.Content)
+				msg.items[n-1].text = appendStable(&msg.items[n-1].textBuf, msg.items[n-1].text, sanitize(ev.Content))
 			} else {
 				sealThinking(msg)
+				s := sanitize(ev.Content)
 				msg.items = append(msg.items, turnItem{thinking: true,
-					text: sanitize(ev.Content), started: time.Now()})
+					text: s, started: time.Now()})
 			}
 		}
 		m.setRunStatus("thinking")
@@ -1025,6 +1027,22 @@ func (m *Model) cur() int {
 	return -1
 }
 
+// appendStable appends s to an append-only byte buffer and returns a string
+// view over the immutable prefix [0:len]. Bytes in [0:oldLen] are never
+// overwritten (rewrites allocate a fresh slice), turning O(N²) streaming
+// concatenation into amortized O(N).
+func appendStable(buf *[]byte, cur, s string) string {
+	if s == "" {
+		return cur
+	}
+	if len(*buf) != len(cur) {
+		*buf = make([]byte, len(cur), len(cur)+len(s))
+		copy(*buf, cur)
+	}
+	*buf = append(*buf, s...)
+	return unsafe.String(unsafe.SliceData(*buf), len(*buf))
+}
+
 // appendReply appends answer text to the turn's open reply segment, or
 // starts a new one after a reasoning block or tool call — so every
 // think→reply cycle renders independently. msg.content stays in sync for
@@ -1035,15 +1053,15 @@ func appendReply(msg *message, s string) {
 		return
 	}
 	if n := len(msg.items); n > 0 && msg.items[n-1].reply {
-		msg.items[n-1].text += s
-		msg.content += s
+		msg.items[n-1].text = appendStable(&msg.items[n-1].textBuf, msg.items[n-1].text, s)
+		msg.content = appendStable(&msg.contentBuf, msg.content, s)
 		return
 	}
 	sealThinking(msg)
 	if msg.content != "" {
-		msg.content += "\n\n"
+		msg.content = appendStable(&msg.contentBuf, msg.content, "\n\n")
 	}
-	msg.content += s
+	msg.content = appendStable(&msg.contentBuf, msg.content, s)
 	msg.items = append(msg.items, turnItem{reply: true, text: s})
 }
 
@@ -1071,7 +1089,8 @@ func supersedeDraft(msg *message, reason string) string {
 	for j := start; j < len(msg.items); j++ {
 		if it := &msg.items[j]; it.reply {
 			it.reply, it.draft, it.draftReason = false, true, reason
-			it.rendered, it.stepIdx = "", -1
+			it.rendered, it.renderedLen, it.stepIdx = "", 0, -1
+			it.textBuf = nil
 			found = true
 		}
 	}
@@ -1080,6 +1099,7 @@ func supersedeDraft(msg *message, reason string) string {
 	}
 	old := msg.content
 	msg.content = joinReplies(msg.items)
+	msg.contentBuf = nil
 	msg.rendered = ""
 	unprinted := ""
 	if from := max(msg.plainPrinted, len(msg.content)); from < len(old) {
@@ -1133,9 +1153,9 @@ func setTurnMarker(msg *message, marker string) {
 		appendReply(msg, marker)
 		return
 	}
-	msg.content += "\n\n" + marker
+	msg.content = appendStable(&msg.contentBuf, msg.content, "\n\n"+marker)
 	if n := len(msg.items); n > 0 && msg.items[n-1].reply {
-		msg.items[n-1].text += "\n\n" + marker
+		msg.items[n-1].text = appendStable(&msg.items[n-1].textBuf, msg.items[n-1].text, "\n\n"+marker)
 		return
 	}
 	sealThinking(msg)
@@ -1301,25 +1321,62 @@ func swarmVerdict(msg *message) string {
 // accordion rule): the next turn starts with history folded, and only blocks
 // the user opened themselves stay open. Shared by finalize() and the
 // session-replay flush.
+// msgHasTimelineReplies reports whether msg carries reply segments whose
+// joined prose covers msg.content (true for all live/replayed turns, false
+// for hand-built messages without timeline items).
+func msgHasTimelineReplies(msg message) bool {
+	has := false
+	for _, it := range msg.items {
+		if it.reply {
+			has = true
+			break
+		}
+	}
+	return has
+}
+
 func (m *Model) closeTurn(msg *message) {
 	msg.streaming = false
 	var thoughts []string
+	hasReplies := false
 	for j := range msg.items {
-		switch {
-		case msg.items[j].thinking:
-			thoughts = append(thoughts, msg.items[j].text)
-			if !msg.items[j].started.IsZero() && msg.items[j].dur == 0 {
-				msg.items[j].dur = time.Since(msg.items[j].started)
+		it := &msg.items[j]
+		if len(it.textBuf) > 0 {
+			if len(it.textBuf) == len(it.text) {
+				// Freeze to an exact-sized string so finalized turns drop spare capacity.
+				it.text = string(it.textBuf)
 			}
-			msg.items[j].open = false
-		case msg.items[j].reply:
-			msg.items[j].rendered = m.render(msg.items[j].text)
+			it.textBuf = nil
 		}
+		switch {
+		case it.thinking:
+			thoughts = append(thoughts, it.text)
+			if !it.started.IsZero() && it.dur == 0 {
+				it.dur = time.Since(it.started)
+			}
+			it.open = false
+		case it.reply:
+			hasReplies = true
+			if it.rendered == "" || it.renderedLen != len(it.text) {
+				it.rendered = m.render(it.text)
+				it.renderedLen = len(it.text)
+			}
+		}
+	}
+	if len(msg.contentBuf) > 0 {
+		if len(msg.contentBuf) == len(msg.content) {
+			msg.content = string(msg.contentBuf)
+		}
+		msg.contentBuf = nil
 	}
 	// Keep the turn's reasoning concatenated on the message for
 	// compatibility; the timeline (items) drives the actual rendering.
 	msg.thinking = strings.Join(thoughts, "\n")
-	msg.rendered = m.render(msg.content)
+	if !hasReplies {
+		msg.rendered = m.render(msg.content)
+	} else {
+		msg.rendered = ""
+	}
 }
 
 // addNote appends an alert-tier notice (errors, warnings, disconnects) that
@@ -1368,6 +1425,7 @@ func (m *Model) pushNote(s string, exp time.Time) {
 		m.noticeExp = m.noticeExp[len(m.noticeExp)-6:]
 		m.noticeAlert = m.noticeAlert[len(m.noticeAlert)-6:]
 	}
+	m.syncPinnedLayout()
 }
 
 // pruneNotices drops transient notices whose expiry has passed.
@@ -1385,6 +1443,7 @@ func (m *Model) pruneNotices(now time.Time) {
 	m.notices = kept
 	m.noticeExp = keptExp
 	m.noticeAlert = keptAlert
+	m.syncPinnedLayout()
 }
 
 // noticeSweep schedules the next expiry sweep at the earliest pending

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -10,18 +11,19 @@ import (
 
 // findState is the transcript search bar. alt+f opens it; typed runes filter
 // matches live across message text, reasoning/reply segments, and tool steps;
-// ⏎ jumps to the next match, N to the previous; esc closes. While open the
-// bar captures the keyboard — printable keys filter, they never type into
-// the composer.
+// ⏎ / ^N / alt+↓ jumps to the next match, ^P / alt+↑ to the previous; esc
+// closes. All printable runes (including n/N) type into the query.
 type findState struct {
 	open    bool
 	query   []rune
 	matches []int // message indices holding a match, transcript order
-	sel     int   // cursor into matches; ⏎ jumps to matches[sel]
+	sel     int   // focused match index in matches
+	jumped  bool  // true once the user has jumped to matches[sel]
 }
 
 // openFind shows the find bar and reserves its row.
 func (m *Model) openFind() {
+	m.closeAC()
 	m.find = findState{open: true}
 	m.relayout()
 	m.refresh()
@@ -45,21 +47,28 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc", "alt+f":
 		m.closeFind()
 		return m, nil
-	case "enter":
+	case "enter", "ctrl+n", "alt+down":
 		m.findGoto(1)
 		return m, nil
-	case "N":
+	case "ctrl+p", "alt+up":
 		m.findGoto(-1)
 		return m, nil
-	case "n":
-		// vim/less reflex: lowercase is next — never query text while open.
-		m.findGoto(1)
-		return m, nil
-	case "backspace":
+	case "backspace", "ctrl+h":
 		if n := len(m.find.query); n > 0 {
 			m.find.query = m.find.query[:n-1]
 			m.findRescan()
-			m.refresh()
+		}
+		return m, nil
+	case "ctrl+w":
+		if n := len(m.find.query); n > 0 {
+			m.find.query = []rune(trimLastWord(string(m.find.query)))
+			m.findRescan()
+		}
+		return m, nil
+	case "ctrl+u":
+		if len(m.find.query) > 0 {
+			m.find.query = nil
+			m.findRescan()
 		}
 		return m, nil
 	case "ctrl+l":
@@ -75,24 +84,39 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Bubble Tea delivers the spacebar as KeySpace, not KeyRunes.
 		msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{' '}}
 	}
-	if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
+	if msg.Type == tea.KeyRunes && !msg.Alt && len(msg.Runes) > 0 {
 		// Enhanced-key sentinels ride KeyRunes; their literal text is not input.
-		if s := msg.String(); newlineChord(s) || s == "shift+delete" {
+		if s := msg.String(); newlineChord(s) || s == "shift+delete" || isKeySentinel(s) {
 			return m, nil
 		}
-		m.find.query = append(m.find.query, msg.Runes...)
-		m.findRescan()
-		m.refresh()
+		// Strip pasted newlines/controls so a pasted query never silently
+		// fails to match single-line prose.
+		added := false
+		for _, r := range msg.Runes {
+			if r == '\r' || r == '\n' {
+				continue
+			}
+			if !isControl(r) && !isInvisible(r) {
+				m.find.query = append(m.find.query, r)
+				added = true
+			}
+		}
+		if added {
+			m.findRescan()
+		}
+		return m, nil
 	}
 	// Scrolling stays live while searching — the same passthrough the
 	// approval panel grants, so the bar is never a scroll dead-end.
 	switch msg.String() {
-	case "up", "down", "pgup", "pgdown", "ctrl+u", "ctrl+d":
+	case "up", "down", "pgup", "pgdown", "ctrl+d":
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
+		m.syncPinnedLayout()
 		return m, cmd
 	case "ctrl+g":
 		m.vp.GotoBottom()
+		m.syncPinnedLayout()
 		return m, nil
 	}
 	return m, nil // swallow everything else while the bar is open
@@ -103,6 +127,7 @@ func (m *Model) findRescan() {
 	q := strings.ToLower(string(m.find.query))
 	m.find.matches = nil
 	m.find.sel = 0
+	m.find.jumped = false
 	if q == "" {
 		return
 	}
@@ -169,27 +194,62 @@ func (m *Model) revealFindHit(msgIdx int) {
 	m.invalidateMsgBlock(msgIdx)
 }
 
-// findGoto jumps the viewport to the match at the cursor and then advances
-// the cursor by dir (+1 next, -1 previous, wrapping), parking one line of
-// context above the target block.
+// findGoto jumps the viewport to the next (+1) or previous (-1) match,
+// keeping sel pointed at the currently focused match so reversing direction
+// lands cleanly on the prior hit.
 func (m *Model) findGoto(dir int) {
 	n := len(m.find.matches)
 	if n == 0 {
 		return
 	}
-	line := m.msgLine(m.find.matches[m.find.sel])
-	if idx := m.find.matches[m.find.sel]; idx >= 0 && idx < len(m.msgs) {
+	if !m.find.jumped {
+		if dir < 0 {
+			m.find.sel = n - 1
+		} else {
+			m.find.sel = 0
+		}
+		m.find.jumped = true
+	} else {
+		m.find.sel = ((m.find.sel+dir)%n + n) % n
+	}
+	idx := m.find.matches[m.find.sel]
+	if idx >= 0 && idx < len(m.msgs) {
 		m.revealFindHit(idx)
 		if m.msgs[idx].role == roleAsst {
 			m.focusIdx = idx // the jumped-to reply becomes the alt+y copy target
 		}
 	}
-	m.find.sel = ((m.find.sel+dir)%n + n) % n
+	// Refresh first so revealed hidden blocks update msgLineIndex / viewport lines.
+	m.refresh()
+	line := m.findHitLine(idx)
 	if line > 0 {
-		line-- // land with one line of context above the block
+		line-- // land with one line of context above the hit
 	}
 	m.vp.SetYOffset(line)
-	m.refresh()
+	m.syncPinnedLayout()
+}
+
+// findHitLine locates the first rendered line inside message idx containing
+// the query, falling back to the message's start line.
+func (m *Model) findHitLine(msgIdx int) int {
+	start := m.msgLine(msgIdx)
+	q := strings.ToLower(string(m.find.query))
+	if q == "" {
+		return start
+	}
+	end := m.vp.TotalLineCount()
+	for _, r := range m.msgLineIndex {
+		if r.msgIdx > msgIdx {
+			end = r.line
+			break
+		}
+	}
+	for ln := start; ln < end; ln++ {
+		if strings.Contains(strings.ToLower(ansi.Strip(m.vp.LineAt(ln))), q) {
+			return ln
+		}
+	}
+	return start
 }
 
 // msgLine maps a message index to its first content line, 0 when unknown.
@@ -202,24 +262,100 @@ func (m *Model) msgLine(idx int) int {
 	return 0
 }
 
+// highlightFindBlock highlights case-insensitive occurrences of query on the
+// currently visible viewport rows (Height rows only — never the full buffer).
+func highlightFindBlock(block, query string) string {
+	q := strings.ToLower(query)
+	if q == "" {
+		return block
+	}
+	rows := strings.Split(block, "\n")
+	changed := false
+	for i, row := range rows {
+		plainRow := ansi.Strip(row)
+		b0, b1, ok := foldMatchSpan(plainRow, q)
+		if !ok {
+			continue
+		}
+		c0 := ansi.StringWidth(plainRow[:b0])
+		c1 := c0 + ansi.StringWidth(plainRow[b0:b1])
+		if c1 > c0 {
+			rows[i] = highlightCells(row, c0, c1)
+			changed = true
+		}
+	}
+	if !changed {
+		return block
+	}
+	return strings.Join(rows, "\n")
+}
+
+// foldMatchSpan locates the first case-insensitive match of already-lowered q
+// in s and returns its exact byte span [b0, b1) in s, safely handling runes
+// whose UTF-8 byte length changes under strings.ToLower (e.g. 'İ', 'K').
+func foldMatchSpan(s, q string) (int, int, bool) {
+	lower := strings.ToLower(s)
+	idx := strings.Index(lower, q)
+	if idx < 0 {
+		return 0, 0, false
+	}
+	if len(lower) == len(s) {
+		return idx, idx + len(q), true
+	}
+	var b strings.Builder
+	b.Grow(len(lower))
+	origStart := make([]int, 0, len(lower))
+	origEnd := make([]int, 0, len(lower))
+	for off, r := range s {
+		rEnd := off + len(string(r))
+		folded := strings.ToLower(string(r))
+		b.WriteString(folded)
+		for range len(folded) {
+			origStart = append(origStart, off)
+			origEnd = append(origEnd, rEnd)
+		}
+	}
+	foldedStr := b.String()
+	idx = strings.Index(foldedStr, q)
+	if idx < 0 || idx+len(q) > len(origStart) {
+		return 0, 0, false
+	}
+	return origStart[idx], origEnd[idx+len(q)-1], true
+}
+
+// trimLastWord removes trailing spaces and the last whitespace-delimited word.
+func trimLastWord(s string) string {
+	r := []rune(s)
+	i := len(r)
+	for i > 0 && r[i-1] == ' ' {
+		i--
+	}
+	for i > 0 && r[i-1] != ' ' {
+		i--
+	}
+	return string(r[:i])
+}
+
 // findBar renders the one-row search strip above the input box. The query
 // gets whatever the fixed chrome leaves; the assembled row is then
 // hard-clamped — a wrapped bar costs a second line and breaks the
 // inputAreaHeight contract.
 func (m *Model) findBar() string {
 	th := m.th
-	suffix := " · ⏎/n next · N prev · ↑↓ scroll · esc close"
-	count := "type to search the transcript"
+	suffix := " · ⏎/^N next · ^P prev · esc close"
+	count := "type to search"
 	if len(m.find.query) > 0 {
 		if n := len(m.find.matches); n == 0 {
 			count = th.footerDanger.Render("no matches")
+		} else if m.find.jumped {
+			count = fmt.Sprintf("match %d/%d", m.find.sel+1, n)
 		} else {
 			count = plural(n, "match", "matches")
 		}
 	}
-	head := " " + th.footerKey.Render("find") + th.footer.Render(" ")
+	head := "  " + th.footerKey.Render("find") + th.footer.Render(" ")
 	tail := th.footer.Render(count + suffix)
-	budget := m.width - lipgloss.Width(head) - lipgloss.Width(tail) - 5 // the '" · ' decorations
+	budget := m.width - lipgloss.Width(head) - lipgloss.Width(tail) - 6 // the '…▏ · ' decorations
 	if budget < 1 {
 		budget = 1
 	}
@@ -228,11 +364,11 @@ func (m *Model) findBar() string {
 	if lipgloss.Width(q) > budget {
 		q = truncate(q, budget)
 	}
-	mid := ""
-	if q != "" {
-		mid = "'" + q + "' · " // no empty quotes for an empty query
+	mid := th.acSel.Render(q+"▏") + th.footer.Render(" · ")
+	if q == "" {
+		mid = th.acSel.Render("▏") + th.footer.Render(" ")
 	}
-	row := head + th.footer.Render(mid) + tail
+	row := head + mid + tail
 	if w := lipgloss.Width(row); w > m.width {
 		row = ansi.Truncate(row, m.width, "")
 	}

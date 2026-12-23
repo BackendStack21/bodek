@@ -123,9 +123,11 @@ func (m *Model) handleApprovalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "pgup", "pgdown", "ctrl+u", "ctrl+d":
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
+		m.syncPinnedLayout()
 		return m, cmd
 	case "ctrl+g":
 		m.vp.GotoBottom()
+		m.syncPinnedLayout()
 		return m, nil
 	case "ctrl+c":
 		return m, m.armConfirm(confirmQuit, "bodek")
@@ -188,6 +190,8 @@ func (m *Model) handleFrictionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.answer("approve")
 		}
 		m.apprTyped = ""
+		m.refresh()
+		return m, m.transientNoteCmd(`mismatch — type "approve" exactly`)
 	case "shift+enter", "ctrl+enter":
 		// Synthesized newline chords must not splice their sentinel text
 		// into the confirmation buffer (a newline can never match the word).
@@ -208,9 +212,11 @@ func (m *Model) handleFrictionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "pgup", "pgdown", "ctrl+u", "ctrl+d":
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
+		m.syncPinnedLayout()
 		return m, cmd
 	case "ctrl+g":
 		m.vp.GotoBottom()
+		m.syncPinnedLayout()
 		return m, nil
 	case "ctrl+c":
 		return m, m.armConfirm(confirmQuit, "bodek")
@@ -248,9 +254,11 @@ func (m *Model) handleApprovalComposerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "pgup", "pgdown", "ctrl+u", "ctrl+d":
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
+		m.syncPinnedLayout()
 		return m, cmd
 	case "ctrl+g":
 		m.vp.GotoBottom()
+		m.syncPinnedLayout()
 		return m, nil
 	case "ctrl+c":
 		return m, m.armConfirm(confirmQuit, "bodek")
@@ -270,7 +278,7 @@ func (m *Model) updateApprovalComposer(msg tea.KeyMsg) tea.Cmd {
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
 	m.syncComposer()
-	return cmd
+	return tea.Batch(cmd, m.schedulePersist())
 }
 
 func approvalAltRune(msg tea.KeyMsg, want rune) bool {
@@ -319,18 +327,14 @@ func (m *Model) frictionHint() string {
 	if n < 1 {
 		n = 1 // gate engaged but the count was omitted — don't print "0"
 	}
-	typed := truncate(collapse(sanitize(m.apprTyped)), 24)
-	if typed == "" {
-		typed = "…"
-	}
 	if !m.apprEditing {
 		return m.th.noticeStyle.Render(fmt.Sprintf(
-			"⏳ friction: %d approvals in the last 60s — 'a' (or Alt+A) to confirm · 'd'/Alt+D denies · plain keys need an empty composer",
+			"◷ friction: %d approvals in the last 60s — 'a' (or Alt+A) to confirm · 'd'/Alt+D denies · plain keys need an empty composer",
 			n))
 	}
 	return m.th.noticeStyle.Render(fmt.Sprintf(
-		"⏳ friction: %d approvals in the last 60s — type %q + ⏎ · esc returns to draft   %s",
-		n, frictionWord, typed))
+		"◷ friction: %d approvals in the last 60s — type %q + ⏎ · esc returns to draft",
+		n, frictionWord))
 }
 
 // resetApprovalInput clears the selection/typed-confirmation state when a

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
@@ -96,6 +97,8 @@ func (m *Model) insertNewline() tea.Cmd {
 func (m *Model) clearComposer() tea.Cmd {
 	var cmd tea.Cmd
 	m.ta.Reset()
+	m.histNav = false
+	m.histDraft = ""
 	m.syncComposer()
 	m.closeAC()
 	return tea.Batch(cmd, m.schedulePersist())
@@ -106,13 +109,17 @@ func (m *Model) clearComposer() tea.Cmd {
 // chords (so ^C, ^K, and esc still reach the model after we ask xterm.js
 // to encode Shift+Enter).
 func FilterShiftEnter(_ tea.Model, msg tea.Msg) tea.Msg {
-	if km, ok := msg.(tea.KeyMsg); ok {
+	switch km := msg.(type) {
+	case tea.KeyMsg:
 		if cleaned, changed := stripLeakedMouseReports(km); changed {
 			if len(cleaned.Runes) == 0 {
 				return nil
 			}
 			return cleaned
 		}
+		return km
+	case tea.MouseMsg, tea.WindowSizeMsg, spinner.TickMsg, eventBatchMsg, renderFlushMsg, tailClockFlushMsg:
+		return msg
 	}
 	b := csiBytes(msg)
 	if len(b) == 0 {
@@ -151,7 +158,9 @@ var (
 )
 
 func stripLeakedMouseReports(msg tea.KeyMsg) (tea.KeyMsg, bool) {
-	if msg.Type != tea.KeyRunes || msg.Paste || len(msg.Runes) == 0 {
+	// Minimum bare mouse report tail ";1;1M" is 5 runes — skip regex work on
+	// every single-rune keystroke.
+	if msg.Type != tea.KeyRunes || msg.Paste || len(msg.Runes) < 5 {
 		return msg, false
 	}
 	// Bracketed forms are never typed mid-text; strip them wherever they
@@ -421,17 +430,39 @@ type autocomplete struct {
 	seq     int // request sequence, to drop stale responses
 }
 
-// rows is the number of list rows the popup renders.
-func (a autocomplete) rows() int {
-	if len(a.items) == 0 {
-		return 1 // "searching…" / "no matches"
+const maxACRows = 8
+
+// acRowLimit bounds the @ / / autocomplete popup rows to fit the terminal
+// while leaving at least one transcript row visible (mirroring palRowLimit).
+func (m *Model) acRowLimit() int {
+	rows := maxACRows
+	reserved := headerHeight + footerHeight + m.ta.Height() + 2 + 1
+	if m.statusLineVisible() {
+		reserved += 2
 	}
-	return len(a.items)
+	if m.curApproval() != nil && !m.pal.open {
+		reserved += lineCount(m.approvalPanel())
+	}
+	if m.clarify != nil && !m.pal.open {
+		reserved += lineCount(m.clarifyPanel())
+	}
+	reserved += m.shelfHeight() + m.queueStripHeight()
+	if available := m.height - reserved - 3; available < rows {
+		rows = available
+	}
+	return max(1, rows)
 }
 
-// height is the total rendered height of the popup (border + title + rows).
-func (a autocomplete) height() int {
-	return a.rows() + 3
+// acHeight is the rendered height of the autocomplete popup (border + title + visible rows).
+func (m *Model) acHeight() int {
+	n := len(m.ac.items)
+	if lim := m.acRowLimit(); n > lim {
+		n = lim
+	}
+	if n == 0 {
+		n = 1
+	}
+	return n + 3
 }
 
 // acResultMsg carries the result of an async resource search.
@@ -774,6 +805,36 @@ func refStart(s string) (int, bool) {
 	return loc[4] - 1, true // group 2 start, minus the '@'
 }
 
+// composerCaretByte returns the byte offset of the textarea caret within
+// m.ta.Value(), supporting multi-line prompts and mid-sentence @-references.
+func (m *Model) composerCaretByte() int {
+	val := m.ta.Value()
+	if val == "" {
+		return 0
+	}
+	targetLine := m.ta.Line()
+	li := m.ta.LineInfo()
+	// Walk lines to find the start byte offset of targetLine.
+	off := 0
+	curLine := 0
+	for curLine < targetLine && off < len(val) {
+		nl := strings.IndexByte(val[off:], '\n')
+		if nl < 0 {
+			return len(val)
+		}
+		off += nl + 1
+		curLine++
+	}
+	// Advance by logical-line rune offset (StartColumn + ColumnOffset).
+	lineEnd := len(val)
+	if nl := strings.IndexByte(val[off:], '\n'); nl >= 0 {
+		lineEnd = off + nl
+	}
+	runes := []rune(val[off:lineEnd])
+	col := min(max(li.StartColumn+li.ColumnOffset, 0), len(runes))
+	return off + len(string(runes[:col]))
+}
+
 // syncAC re-evaluates the input and drives the completion popup — slash
 // commands (filtered locally) or @-references (searched server-side).
 func (m *Model) syncAC() tea.Cmd {
@@ -788,7 +849,8 @@ func (m *Model) syncAC() tea.Cmd {
 		return nil
 	}
 
-	q, ok := activeRef(val)
+	prefix := val[:m.composerCaretByte()]
+	q, ok := activeRef(prefix)
 	if !ok {
 		if m.ac.open {
 			m.closeAC()
@@ -811,7 +873,7 @@ func (m *Model) syncAC() tea.Cmd {
 	cl := m.cl
 	return func() tea.Msg {
 		// @ is for file attachments only; sessions are reached via /sessions
-		// (or ^R). Over-fetch, then keep just files.
+		// (or ^R). Over-fetch, then keep just files (windowed by acPopup).
 		items, err := cl.Resources(q, 12)
 		if err != nil {
 			return acResultMsg{seq: seq, items: nil}
@@ -829,7 +891,7 @@ func (m *Model) syncAC() tea.Cmd {
 	}
 }
 
-// acceptCompletion inserts the highlighted item into the input.
+// acceptCompletion inserts the highlighted item into the input at the caret.
 func (m *Model) acceptCompletion() {
 	if len(m.ac.items) == 0 {
 		m.closeAC()
@@ -844,8 +906,10 @@ func (m *Model) acceptCompletion() {
 		return
 	}
 	val := m.ta.Value()
-	if idx, ok := refStart(val); ok {
-		m.ta.SetValue(val[:idx] + id + " ")
+	caret := m.composerCaretByte()
+	prefix := val[:caret]
+	if idx, ok := refStart(prefix); ok {
+		m.ta.SetValue(val[:idx] + id + " " + val[caret:])
 		m.ta.CursorEnd()
 	}
 	m.closeAC()

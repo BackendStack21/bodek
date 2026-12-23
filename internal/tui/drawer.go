@@ -17,37 +17,89 @@ import (
 // tabs instead of modalities. ]/[ cycle, digits jump, esc closes — the same
 // grammar across every tab. The models picker (^O) stays its own overlay.
 
-// tabBar renders the drawer's tab strip after the panel title: the active
-// tab in accent, the rest muted, with the digit shortcuts taught inline.
-// When the strip doesn't fit the given width, it collapses to a position
-// readout ("tab 7/10") — the title already names the active tab, and cycling
-// and digits still reach the rest.
+// tabBar renders the drawer's tab strip: the active tab in accent, the rest
+// muted, with digit shortcuts taught inline. When all 10 tabs exceed maxw,
+// renders a sliding window of neighboring tabs around the active tab
+// ("‹ 3 agents · 4 jobs · 5 events ›  4/10") instead of collapsing everything
+// to a bare position readout.
 func (m *Model) tabBar(maxw int) string {
-	var parts []string
-	active, pos := "", 0
+	s, _ := m.tabBarFit(maxw)
+	return s
+}
+
+// tabBarFit renders the tab strip within maxw (0 = unconstrained, <0 = no
+// room) and reports whether the active tab's name is rendered inline.
+func (m *Model) tabBarFit(maxw int) (string, bool) {
+	if maxw < 0 {
+		return "", false
+	}
 	tabs := drawerTabs()
+	rendered := make([]string, len(tabs))
+	widths := make([]int, len(tabs))
+	activeIdx := 0
 	for i, t := range tabs {
-		// The tenth tab teaches "0" — the strip renders the shortcut the
-		// digit jump actually accepts, never a "10" no key can type.
 		shot := fmt.Sprintf("%d", i+1)
 		if i == 9 {
 			shot = "0"
 		}
 		label := fmt.Sprintf("%s %s", shot, t.name)
 		if t.mode == m.panel {
-			active = m.th.acSel.Render(label)
-			pos = i + 1
-			parts = append(parts, active)
+			rendered[i] = m.th.acSel.Render(label)
+			activeIdx = i
 		} else {
-			parts = append(parts, m.th.acDetail.Render(label))
+			rendered[i] = m.th.acDetail.Render(label)
 		}
+		widths[i] = lipgloss.Width(label)
 	}
 	sep := m.th.footerSep.Render(" · ")
-	full := "  " + strings.Join(parts, sep)
-	if maxw > 0 && lipgloss.Width(full) > maxw {
-		return "  " + m.th.acDetail.Render(fmt.Sprintf("tab %d/%d", pos, len(tabs)))
+	const sepW = 3
+	full := "  " + strings.Join(rendered, sep)
+	if maxw == 0 || lipgloss.Width(full) <= maxw {
+		return full, true
 	}
-	return full
+	// Sliding window around activeIdx with ‹ / › overflow arrows and pos readout.
+	posStr := fmt.Sprintf("  %d/%d", activeIdx+1, len(tabs))
+	budget := maxw - 2 - len(posStr) - 4 // leading "  ", posStr, and up to "‹ " + " ›"
+	if budget < widths[activeIdx] {
+		compact := fmt.Sprintf("tab %d/%d", activeIdx+1, len(tabs))
+		if len(compact)+2 <= maxw {
+			return "  " + m.th.acDetail.Render(compact), false
+		}
+		short := fmt.Sprintf(" %d/%d", activeIdx+1, len(tabs))
+		if len(short) <= maxw {
+			return m.th.acDetail.Render(short), false
+		}
+		return "", false
+	}
+	lo, hi := activeIdx, activeIdx
+	used := widths[activeIdx]
+	for {
+		expanded := false
+		if hi+1 < len(tabs) && used+sepW+widths[hi+1] <= budget {
+			hi++
+			used += sepW + widths[hi]
+			expanded = true
+		}
+		if lo-1 >= 0 && used+sepW+widths[lo-1] <= budget {
+			lo--
+			used += sepW + widths[lo]
+			expanded = true
+		}
+		if !expanded {
+			break
+		}
+	}
+	var b strings.Builder
+	b.WriteString("  ")
+	if lo > 0 {
+		b.WriteString(m.th.acDim.Render("‹ "))
+	}
+	b.WriteString(strings.Join(rendered[lo:hi+1], sep))
+	if hi < len(tabs)-1 {
+		b.WriteString(m.th.acDim.Render(" ›"))
+	}
+	b.WriteString(m.th.acDim.Render(posStr))
+	return b.String(), true
 }
 
 // runPollEvery is the runs-tab refresh cadence while visible (spec: poll
@@ -222,30 +274,32 @@ type drawerTab struct {
 	open func(m *Model) tea.Cmd
 }
 
+var staticDrawerTabs = []drawerTab{
+	{"sessions", panelSessions, func(m *Model) tea.Cmd { return m.openSessions() }},
+	{"runs", panelRuns, func(m *Model) tea.Cmd { return m.openRuns() }},
+	{"agents", panelAgents, func(m *Model) tea.Cmd { return m.openAgents() }},
+	{"jobs", panelJobs, func(m *Model) tea.Cmd { return m.openJobs() }},
+	{"events", panelEvents, func(m *Model) tea.Cmd { return m.openEvents() }},
+	{"plan", panelPlan, func(m *Model) tea.Cmd { return m.openPlan() }},
+	{"memory", panelMemory, func(m *Model) tea.Cmd { return m.openMemory() }},
+	{"skills", panelSkills, func(m *Model) tea.Cmd { return m.openSkills() }},
+	{"tools", panelTools, func(m *Model) tea.Cmd { return m.openTools() }},
+	{"config", panelConfig, func(m *Model) tea.Cmd { return m.openConfig() }},
+}
+
 // drawerTabs lists the drawer's tabs in display order. Every management
 // surface is a tab: the same ]/[ cycle, digit jump, strip, and r/⏎ refresh
 // grammar governs every tab.
 func drawerTabs() []drawerTab {
-	return []drawerTab{
-		{"sessions", panelSessions, func(m *Model) tea.Cmd { return m.openSessions() }},
-		{"runs", panelRuns, func(m *Model) tea.Cmd { return m.openRuns() }},
-		{"agents", panelAgents, func(m *Model) tea.Cmd { return m.openAgents() }},
-		{"jobs", panelJobs, func(m *Model) tea.Cmd { return m.openJobs() }},
-		{"events", panelEvents, func(m *Model) tea.Cmd { return m.openEvents() }},
-		{"plan", panelPlan, func(m *Model) tea.Cmd { return m.openPlan() }},
-		{"memory", panelMemory, func(m *Model) tea.Cmd { return m.openMemory() }},
-		{"skills", panelSkills, func(m *Model) tea.Cmd { return m.openSkills() }},
-		{"tools", panelTools, func(m *Model) tea.Cmd { return m.openTools() }},
-		{"config", panelConfig, func(m *Model) tea.Cmd { return m.openConfig() }},
-	}
+	return staticDrawerTabs
 }
 
 // drawerPanel reports whether the active panel is a drawer tab.
 func drawerPanel(p panelMode) bool {
-	for _, t := range drawerTabs() {
-		if t.mode == p {
-			return true
-		}
+	switch p {
+	case panelSessions, panelRuns, panelAgents, panelJobs, panelEvents,
+		panelPlan, panelMemory, panelSkills, panelTools, panelConfig:
+		return true
 	}
 	return false
 }
@@ -538,7 +592,7 @@ func runStatusGlyph(r client.Run) string {
 	case "running":
 		return "▶"
 	case "waiting_approval":
-		return "⏳"
+		return "◷"
 	case "completed":
 		return "✓"
 	case "failed":

@@ -5,36 +5,37 @@ import (
 	"strings"
 )
 
-// toolProgress returns a playful, context-aware status line for a running tool,
-// derived from the tool name and its argument preview.
+// toolProgress returns a concise, context-aware status line for a running tool,
+// derived from the tool name and its argument preview. Uses monochrome EMBER
+// text (the step row already renders the static ▸ glyph) for width stability.
 func toolProgress(name, arg string) string {
 	if retiredTool(name) {
-		return "🔧 running " + name
+		return "running " + name
 	}
 	n := strings.ToLower(name)
 	switch {
 	case strings.Contains(n, "shell"), strings.Contains(n, "bash"), strings.Contains(n, "exec"):
 		return shellProgress(arg)
 	case strings.Contains(n, "web_search"):
-		return "🔎 searching the web"
+		return "searching the web"
 	case strings.Contains(n, "search"), strings.Contains(n, "grep"), strings.Contains(n, "find"):
-		return "🔎 searching the code"
+		return "searching the code"
 	case strings.Contains(n, "browser"), strings.Contains(n, "http"), strings.Contains(n, "fetch"), strings.Contains(n, "web"):
-		return "🌐 browsing the web"
+		return "browsing the web"
 	case strings.Contains(n, "read"):
-		return "📖 reading " + base(arg)
+		return "reading " + base(arg)
 	case strings.Contains(n, "write"), strings.Contains(n, "patch"), strings.Contains(n, "edit"):
-		return "📝 writing " + base(arg)
+		return "writing " + base(arg)
 	case strings.Contains(n, "list"), strings.Contains(n, "dir"):
-		return "📂 listing " + base(arg)
+		return "listing " + base(arg)
 	case strings.Contains(n, "delegate"), strings.Contains(n, "subagent"), strings.Contains(n, "task"):
-		return "🤝 delegating to a sub-agent"
+		return "delegating to a sub-agent"
 	case strings.Contains(n, "memory"), strings.Contains(n, "recall"):
-		return "🧠 recalling from memory"
+		return "recalling from memory"
 	case strings.Contains(n, "vision"), strings.Contains(n, "image"), strings.Contains(n, "transcribe"):
-		return "🎬 examining media"
+		return "examining media"
 	default:
-		return "🔧 running " + name
+		return "running " + name
 	}
 }
 
@@ -45,25 +46,25 @@ func shellProgress(cmd string) string {
 	case c == "":
 		return "❯ running a command"
 	case has(c, "go test", "npm test", "pytest", "cargo test", "jest"), strings.HasPrefix(c, "test "):
-		return "🧪 running tests"
+		return "running tests"
 	case strings.HasPrefix(c, "git "):
 		return gitProgress(c)
 	case has(c, "lint", "vet", "gofmt", "prettier", "ruff"):
-		return "🧹 linting"
+		return "linting"
 	case has(c, "build", "compile"), strings.HasPrefix(c, "make"), strings.HasPrefix(c, "cargo b"):
-		return "🔨 building"
+		return "building"
 	case has(c, "install", "go mod", "npm i", "yarn", "pip ", "apt", "brew"):
-		return "📦 installing dependencies"
+		return "installing dependencies"
 	case has(c, "docker", "kubectl", "helm"):
-		return "🐳 working with containers"
+		return "working with containers"
 	case strings.HasPrefix(c, "curl"), strings.HasPrefix(c, "wget"):
-		return "🌐 fetching"
+		return "fetching"
 	case strings.HasPrefix(c, "ls"), strings.HasPrefix(c, "find"), strings.HasPrefix(c, "tree"):
-		return "📂 looking around"
+		return "looking around"
 	case has(c, "grep"), prefixAny(c, "cat", "head", "tail", "less", "wc"):
-		return "🔎 inspecting output"
+		return "inspecting output"
 	case prefixAny(c, "rm", "mv", "cp", "mkdir", "touch", "chmod"):
-		return "🗂 managing files"
+		return "managing files"
 	default:
 		return "❯ " + truncate(collapse(cmd), 28)
 	}
@@ -73,19 +74,19 @@ func shellProgress(cmd string) string {
 func gitProgress(c string) string {
 	switch {
 	case strings.Contains(c, "commit"):
-		return "📌 committing"
+		return "committing"
 	case strings.Contains(c, "push"):
-		return "🚀 pushing"
+		return "pushing"
 	case strings.Contains(c, "clone"):
-		return "📥 cloning"
+		return "cloning"
 	case strings.Contains(c, "pull"), strings.Contains(c, "fetch"):
-		return "🔄 syncing with remote"
+		return "syncing with remote"
 	case strings.Contains(c, "checkout"), strings.Contains(c, "switch"), strings.Contains(c, "branch"):
-		return "🌿 switching branches"
+		return "switching branches"
 	case strings.Contains(c, "merge"), strings.Contains(c, "rebase"):
-		return "🔀 merging"
+		return "merging"
 	default:
-		return "🔀 checking git"
+		return "checking git"
 	}
 }
 

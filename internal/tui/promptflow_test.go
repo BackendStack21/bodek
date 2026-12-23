@@ -496,20 +496,21 @@ func TestErrMsgDoesNotDrainQueue(t *testing.T) {
 	}
 }
 
-// TestDisconnectedFooterHidesRetryWithDraft verifies the r retry hint only
-// shows when it actually works — with an empty input.
+// TestDisconnectedFooterHidesRetryWithDraft verifies empty input advertises
+// ⏎ retry while a preserved draft switches to alt+r retry (never hijacking ⏎).
 func TestDisconnectedFooterHidesRetryWithDraft(t *testing.T) {
 	m := newTestModel()
 	m.opts.Reconnect = func() (*client.Client, error) { return nil, errors.New("down") }
 	m.disconn = true
 
 	m.ta.SetValue("draft")
-	if foot := plain(m.footer()); strings.Contains(foot, "retry") {
-		t.Errorf("footer offers r retry with a draft present: %q", foot)
+	foot := plain(m.footer())
+	if strings.Contains(foot, "⏎ retry") || !strings.Contains(foot, "alt+r retry") {
+		t.Errorf("footer with draft = %q, want alt+r retry (not ⏎ retry)", foot)
 	}
 	m.ta.SetValue("")
-	if foot := plain(m.footer()); !strings.Contains(foot, "retry") {
-		t.Errorf("footer missing r retry with an empty input: %q", foot)
+	if foot := plain(m.footer()); !strings.Contains(foot, "⏎ retry") {
+		t.Errorf("footer missing ⏎ retry with an empty input: %q", foot)
 	}
 }
 

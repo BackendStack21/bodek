@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"unicode"
@@ -162,10 +163,20 @@ func (m *Model) basePaletteEntries() []palEntry {
 			run: func(m *Model) tea.Cmd { return m.openCockpit() }},
 		{title: "runs — headless & approvals", hint: "/runs", kind: "view",
 			run: func(m *Model) tea.Cmd { return m.openRuns() }},
-		{title: "events — runtime feed", hint: "/events", kind: "view",
-			run: func(m *Model) tea.Cmd { return m.openEvents() }},
+		{title: "agents — running sub-agents", hint: "/agents", kind: "view",
+			run: func(m *Model) tea.Cmd { return m.openAgents() }},
 		{title: "jobs — background commands", hint: "/jobs", kind: "view",
 			run: func(m *Model) tea.Cmd { return m.openJobs() }},
+		{title: "events — runtime feed", hint: "/events", kind: "view",
+			run: func(m *Model) tea.Cmd { return m.openEvents() }},
+		{title: "plan — active task steps", hint: "/plan", kind: "view",
+			run: func(m *Model) tea.Cmd { return m.openPlan() }},
+		{title: "queue — pending prompts", hint: "/queue", kind: "view",
+			run: func(m *Model) tea.Cmd { return m.openQueue() }},
+		{title: "stats — session telemetry", hint: "/stats", kind: "view",
+			run: func(m *Model) tea.Cmd { return m.openStats() }},
+		{title: "themes — color palettes", hint: "/theme", kind: "view",
+			run: func(m *Model) tea.Cmd { return m.openThemePalette() }},
 		{title: "memory — facts & episodes", hint: "/memory", kind: "view",
 			run: func(m *Model) tea.Cmd { return m.openMemory() }},
 		{title: "skills — provenance & promote", hint: "/skills", kind: "view",
@@ -174,6 +185,14 @@ func (m *Model) basePaletteEntries() []palEntry {
 			run: func(m *Model) tea.Cmd { return m.openTools() }},
 		{title: "config — usage & connections", hint: "/config", kind: "view",
 			run: func(m *Model) tea.Cmd { return m.openConfig() }},
+		{title: "inspect tool steps & reasoning", hint: "alt+e", kind: "action",
+			run: func(m *Model) tea.Cmd {
+				m.moveInspect(true)
+				if !m.validInspect() {
+					return m.transientNoteCmd("no tool steps or reasoning to inspect")
+				}
+				return nil
+			}},
 		{title: "cancel the running turn", hint: "esc", kind: "action",
 			run: func(m *Model) tea.Cmd { return m.cancelRun() }},
 		{title: "run headless — sends the composer draft", hint: "/run", kind: "action",
@@ -183,7 +202,8 @@ func (m *Model) basePaletteEntries() []palEntry {
 					return m.transientNoteCmd("type a prompt first — the palette runs your draft headlessly")
 				}
 				m.ta.Reset()
-				return m.startHeadlessRun(draft)
+				m.syncComposer()
+				return tea.Batch(m.startHeadlessRun(draft), m.schedulePersist())
 			}},
 		{title: "toggle details (reasoning + tool output)", hint: "^E", kind: "action",
 			run: func(m *Model) tea.Cmd {
@@ -253,7 +273,11 @@ func (m *Model) filterPalette() {
 	var hits []scored
 	for _, e := range m.pal.all {
 		if rank, ok := fuzzyScore(q, e.title); ok {
-			hits = append(hits, scored{e, rank})
+			hits = append(hits, scored{e, rank + 100}) // title matches outrank detail matches
+		} else if e.detail != "" {
+			if rank, ok := fuzzyScore(q, e.detail); ok {
+				hits = append(hits, scored{e, rank})
+			}
 		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].rank > hits[j].rank })
@@ -305,13 +329,29 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up", "ctrl+p":
 		if m.pal.sel > 0 {
 			m.pal.sel--
-			m.refresh()
 		}
 		return m, nil
 	case "down", "ctrl+n":
 		if m.pal.sel < len(m.pal.items)-1 {
 			m.pal.sel++
-			m.refresh()
+		}
+		return m, nil
+	case "pgup":
+		if n := len(m.pal.items); n > 0 {
+			m.pal.sel = max(m.pal.sel-m.palRowLimit(), 0)
+		}
+		return m, nil
+	case "pgdown":
+		if n := len(m.pal.items); n > 0 {
+			m.pal.sel = min(m.pal.sel+m.palRowLimit(), n-1)
+		}
+		return m, nil
+	case "home":
+		m.pal.sel = 0
+		return m, nil
+	case "end":
+		if n := len(m.pal.items); n > 0 {
+			m.pal.sel = n - 1
 		}
 		return m, nil
 	case "enter", "tab":
@@ -327,17 +367,27 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.refresh()
 		return m, cmd
-	case "backspace":
+	case "backspace", "ctrl+h":
 		if q := []rune(m.pal.query); len(q) > 0 {
 			m.pal.query = string(q[:len(q)-1])
 			m.filterPalette()
-			m.refresh()
+		}
+		return m, nil
+	case "ctrl+w":
+		if m.pal.query != "" {
+			m.pal.query = trimLastWord(m.pal.query)
+			m.filterPalette()
+		}
+		return m, nil
+	case "ctrl+u":
+		if m.pal.query != "" {
+			m.pal.query = ""
+			m.filterPalette()
 		}
 		return m, nil
 	case "space":
 		m.pal.query += " "
 		m.filterPalette()
-		m.refresh()
 		return m, nil
 	default:
 		// One read can carry several runes (fast typing, IME, a paste);
@@ -346,7 +396,6 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if q := strings.Map(dropControl, string(msg.Runes)); q != "" {
 				m.pal.query += q
 				m.filterPalette()
-				m.refresh()
 			}
 		}
 		return m, nil
@@ -359,18 +408,40 @@ func (m *Model) palPopup() string {
 	th := m.th
 	innerW := m.cardInner()
 
-	titleText := "⌘ everything"
+	titleBase := "⌘ everything"
+	actionHint := "⏎ run"
 	if m.pal.mode == palModeThemes {
-		titleText = "⌘ themes"
+		titleBase = "⌘ themes"
+		actionHint = "⏎ apply"
 	}
+	countStr := ""
+	if n := len(m.pal.items); n > 0 {
+		countStr = fmt.Sprintf("%d/%d", m.pal.sel+1, n)
+	}
+	leftTitle := th.acTitle.Render(titleBase)
 	if m.pal.query != "" {
-		budget := max(1, innerW-lipgloss.Width(titleText)-3)
-		titleText += " · " + ansi.Truncate(m.pal.query, budget, "…")
+		budget := max(1, innerW-lipgloss.Width(titleBase)-len(countStr)-6)
+		leftTitle += th.acDim.Render("  ") + th.acSel.Render(ansi.Truncate(m.pal.query, budget, "…")+"▏")
+	} else {
+		placeholder := "  type to filter…"
+		if lipgloss.Width(titleBase)+lipgloss.Width(placeholder)+len(countStr)+2 <= innerW {
+			leftTitle += th.acDim.Render(placeholder)
+		}
 	}
-	title := th.acTitle.Render(titleText)
-	hint := "  ↑↓ select · ⏎ run · esc close"
-	if lipgloss.Width(title)+lipgloss.Width(hint) <= innerW {
-		title += th.acDim.Render(hint)
+	rightMeta := ""
+	hint := "↑↓ · " + actionHint + " · esc"
+	if countStr != "" {
+		rightMeta = countStr
+		if lipgloss.Width(leftTitle)+lipgloss.Width(hint)+len(countStr)+5 <= innerW {
+			rightMeta = hint + "  " + countStr
+		}
+	} else if lipgloss.Width(leftTitle)+lipgloss.Width(hint)+2 <= innerW {
+		rightMeta = hint
+	}
+	title := leftTitle
+	if rightMeta != "" {
+		gap := max(1, innerW-lipgloss.Width(leftTitle)-lipgloss.Width(rightMeta))
+		title = leftTitle + strings.Repeat(" ", gap) + th.acDim.Render(rightMeta)
 	}
 	var rows []string
 	switch {
@@ -384,18 +455,32 @@ func (m *Model) palPopup() string {
 				labelText += " ✓"
 			}
 			prefix, label := "  ", th.acItem.Render(labelText)
+			if start+i == m.pal.sel {
+				prefix, label = th.acSel.Render("› "), th.acSel.Render(labelText)
+			}
 			detailText := e.kind
 			if e.detail != "" {
 				detailText = e.detail
 			}
-			detail := th.acDetail.Render(detailText)
+			rightChord := ""
+			rightW := 0
 			if e.hint != "" {
-				detail += th.acDetail.Render("  ·  ") + th.footerKey.Render(e.hint)
+				rightChord = th.footerKey.Render(e.hint)
+				rightW = lipgloss.Width(rightChord) + 2
 			}
-			if start+i == m.pal.sel {
-				prefix, label = th.acSel.Render("› "), th.acSel.Render(labelText)
+			leftBudget := max(8, innerW-rightW)
+			left := prefix + label
+			if detBudget := leftBudget - lipgloss.Width(left) - 2; detBudget > 4 && detailText != "" {
+				left += "  " + th.acDetail.Render(truncate(detailText, detBudget))
+			} else if lipgloss.Width(left) > leftBudget {
+				left = ansi.Truncate(left, leftBudget, "…")
 			}
-			rows = append(rows, ansi.Truncate(prefix+label+"  "+detail, max(1, innerW), ""))
+			if rightChord != "" {
+				gap := max(1, innerW-lipgloss.Width(left)-lipgloss.Width(rightChord))
+				rows = append(rows, ansi.Truncate(left+strings.Repeat(" ", gap)+rightChord, max(1, innerW), ""))
+			} else {
+				rows = append(rows, ansi.Truncate(left, max(1, innerW), ""))
+			}
 		}
 		if m.pal.loading {
 			rows = append(rows, th.acDim.Render("  … loading sessions"))

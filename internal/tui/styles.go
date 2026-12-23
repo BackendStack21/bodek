@@ -104,7 +104,7 @@ var (
 		text:     "#FFFFFF",
 		muted:    "#C0C0C0",
 		faint:    "#909090",
-		bodyText: "#E0E0E0",
+		bodyText: "#C8C8C8",
 		hairline: "#707070",
 		grad:     [2][3]int{{0xFF, 0xE0, 0x8A}, {0xFF, 0xB2, 0x24}},
 	}
@@ -124,7 +124,7 @@ var (
 		red:      "#F87171",
 		text:     "#F4F4F5",
 		muted:    "#A1A1AA",
-		faint:    "#71717A",
+		faint:    "#7E7E88", // WCAG AA >= 4.8:1 on #0E0E11 and >= 5.2:1 on #000000
 		bodyText: "#B4B4BD",
 		hairline: "#232328",
 		surface:  "#0E0E11",
@@ -143,7 +143,7 @@ var (
 		red:      "#F87171",
 		text:     "#E5E7EB",
 		muted:    "#9CA3AF",
-		faint:    "#6B7280",
+		faint:    "#828B9C", // WCAG AA >= 4.6:1 on dark surfaces
 		bodyText: "#8B93A3",
 		hairline: "#3B3B4F",
 		surface:  "#16161E",
@@ -226,17 +226,30 @@ func paletteByName(name string) palette {
 // blocks and highlights stay tuned for a light background. The document's
 // block prefix/suffix newlines are stripped: vertical framing belongs to
 // the card's symmetric padding alone.
+func strPtr(s string) *string { return &s }
+
+// answerGlamourStyle brands the markdown renderer for answer bodies so
+// headings, links, inline code, and rules harmonize with the active EMBER
+// palette instead of Glamour's stock ANSI-63 blue H1 pill and clash-cyan.
 func answerGlamourStyle() ansi.StyleConfig {
 	name := themeName()
 	cfg := styles.DarkStyleConfig
 	if name == "ember-light" {
 		cfg = styles.LightStyleConfig
 	}
-	// Assign a fresh pointer — the preset is a package-level shared value.
-	c := string(paletteByName(name).text)
-	cfg.Document.Color = &c
+	p := paletteByName(name)
+	cfg.Document.Color = strPtr(string(p.text))
 	cfg.Document.BlockPrefix = ""
 	cfg.Document.BlockSuffix = ""
+	cfg.H1.BackgroundColor = nil
+	cfg.H1.Color = strPtr(string(p.accentHi))
+	cfg.H2.Color = strPtr(string(p.accent))
+	cfg.H3.Color = strPtr(string(p.text))
+	cfg.Link.Color = strPtr(string(p.steel))
+	cfg.LinkText.Color = strPtr(string(p.steel))
+	cfg.Code.Color = strPtr(string(p.steel))
+	cfg.Code.BackgroundColor = nil
+	cfg.HorizontalRule.Color = strPtr(string(p.hairline))
 	return cfg
 }
 

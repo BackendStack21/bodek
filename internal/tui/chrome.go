@@ -80,16 +80,51 @@ func (m *Model) drawerSheetHeight() int {
 	return sheet
 }
 
-// drawerLayoutBudget is the body rows the sheet consumes, so relayout can
-// shrink the viewport by exactly what View will paint.
-func (m *Model) drawerLayoutBudget() int {
-	if m.panel == panelNone || m.drawerFullBleed() {
+// drawerLayoutBudgetWith is the body rows the sheet consumes, so relayout can
+// shrink the viewport by exactly what View will paint without recomputing
+// inputAreaHeight.
+func (m *Model) drawerLayoutBudgetWith(inputH int) int {
+	if m.panel == panelNone {
 		return 0
 	}
-	if sh := m.drawerSheetHeight(); sh > 0 {
+	avail := m.height - headerHeight - footerHeight - inputH
+	if avail < sheetTranscriptMin+sheetMin {
+		return 0 // full-bleed
+	}
+	if sh := m.drawerSheetHeightWith(avail); sh > 0 {
 		return sh
 	}
 	return 0
+}
+
+func (m *Model) drawerSheetHeightWith(avail int) int {
+	if m.panel == panelNone || avail < 1 {
+		return 0
+	}
+	if avail < sheetTranscriptMin+sheetMin {
+		return avail
+	}
+	if m.panelDetail || m.panel == panelStats {
+		sheet := avail - sheetTranscriptMin
+		if sheet < sheetMin {
+			return avail
+		}
+		return sheet
+	}
+	sheet := avail / 2
+	if sheet > sheetMax {
+		sheet = sheetMax
+	}
+	if sheet < sheetMin {
+		sheet = sheetMin
+	}
+	if avail-sheet < sheetTranscriptMin {
+		sheet = avail - sheetTranscriptMin
+	}
+	if sheet < 1 {
+		return avail
+	}
+	return sheet
 }
 
 // chromeBodyHeight is the header-to-input block: transcript viewport, plus
@@ -113,7 +148,7 @@ func (m *Model) chromeBodyHeight() int {
 // ── composer shelf ──────────────────────────────────────────────────────────
 
 func (m *Model) shelfVisible() bool {
-	return m.shelfView() != ""
+	return len(m.attachments) > 0 || (len(m.queue) > 0 && !m.qfocus && m.panel != panelQueue) || m.skillSuggest != nil
 }
 
 func (m *Model) shelfHeight() int {
@@ -133,10 +168,10 @@ func (m *Model) shelfView() string {
 		for _, a := range m.attachments {
 			names = append(names, sanitize(a.Name))
 		}
-		chips = append(chips, th.headerKey.Render("📎 "+truncate(strings.Join(names, " · "), max(m.width/3, 12))))
+		chips = append(chips, th.headerKey.Render("@ "+truncate(strings.Join(names, " · "), max(m.width/3, 12))))
 	}
 	if n := len(m.queue); n > 0 && !m.qfocus && m.panel != panelQueue {
-		chips = append(chips, th.scroll.Render(fmt.Sprintf("▸ %d queued", n)))
+		chips = append(chips, th.scroll.Render(fmt.Sprintf("▸ %d queued · ^Q", n)))
 	}
 	// (F3) new-output lives on one steady footer row — no shelf duplicate.
 	if m.skillSuggest != nil {
@@ -144,8 +179,12 @@ func (m *Model) shelfView() string {
 		if name == "" {
 			name = "skill"
 		}
+		keys := " alt+s/s save · alt+x/x skip"
+		if m.ta.Value() != "" {
+			keys = " alt+s save · alt+x skip"
+		}
 		chips = append(chips, th.acTitle.Render("✦ "+truncate(sanitize(name), 20))+
-			th.acDim.Render(" alt+s/s save · alt+x/x skip"))
+			th.acDim.Render(keys))
 	}
 	if len(chips) == 0 {
 		return ""
@@ -288,7 +327,7 @@ func (m *Model) handleHomeSessions(msg homeSessionsMsg) {
 
 func (m *Model) home() string {
 	if m.homePrompt != "" || (m.sessionID != "" && m.lastPrompt != "") {
-		return m.sessionHome()
+		return anchorAboveComposer(m.sessionHome(), m.vp.Height)
 	}
 	return anchorAboveComposer(welcome(m.th, m.cardSpan(), m.opts.CWD, m.resumeTitle), m.vp.Height)
 }
@@ -341,13 +380,19 @@ func (m *Model) sessionHome() string {
 			i+1, truncate(task, max(w-24, 12)), s.Turns, ago(s.UpdatedAt))) + "\n")
 	}
 	b.WriteString("\n")
-	b.WriteString(th.tipKey.Render("type a task") + "  " + th.tipText.Render("1–3 resume · ⏎ sends · ^K clears · /verbosity dials detail") + "\n")
+	tips := "⏎ sends · ^L clears · ^K commands · /verbosity dials detail"
+	if len(m.homeSess) > 0 {
+		tips = "1–3 resume · " + tips
+	}
+	b.WriteString(th.tipKey.Render("type a task") + "  " + th.tipText.Render(tips) + "\n")
 	return lipgloss.NewStyle().Width(w).PaddingLeft(2).Render(strings.TrimRight(b.String(), "\n"))
 }
 
 // handleHomeResumeKey resumes a recent session from the cleared home card.
+// Guarded on an empty composer draft so typing digits ("fix issue 1") never
+// hijacks the session.
 func (m *Model) handleHomeResumeKey(key string) tea.Cmd {
-	if len(m.msgs) > 0 || m.busy || m.panel != panelNone {
+	if len(m.msgs) > 0 || m.busy || m.panel != panelNone || m.ta.Value() != "" {
 		return nil
 	}
 	var slot int

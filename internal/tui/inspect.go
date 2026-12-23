@@ -237,20 +237,35 @@ func (m *Model) handleInspectKey(msg tea.KeyMsg) bool {
 			m.invalidateInspect()
 			m.refresh()
 			m.revealInspect()
+		} else {
+			m.vp, _ = m.vp.Update(msg)
+			m.syncPinnedLayout()
 		}
-	case "right":
+	case "right", "left":
 		if m.inspect.stepIdx >= 0 {
 			s := &m.msgs[m.inspect.msgIdx].steps[m.inspect.stepIdx]
 			chips := s.agentChips()
 			if len(chips) > 0 {
+				dir := 1
+				if msg.String() == "left" {
+					dir = -1
+				}
+				cur := s.focusedIdx()
 				next := chips[0].idx
-				for i, c := range chips {
-					if c.idx == s.focusedIdx() {
-						next = -1
-						if i+1 < len(chips) {
-							next = chips[i+1].idx
+				if dir < 0 {
+					next = chips[len(chips)-1].idx
+				}
+				if cur >= 0 {
+					for i, c := range chips {
+						if c.idx == cur {
+							idx := i + dir
+							if idx < 0 || idx >= len(chips) {
+								next = -1
+							} else {
+								next = chips[idx].idx
+							}
+							break
 						}
-						break
 					}
 				}
 				s.setAgentFocus(next)
@@ -259,8 +274,12 @@ func (m *Model) handleInspectKey(msg tea.KeyMsg) bool {
 				m.refresh()
 			}
 		}
-	case "esc":
+	case "esc", "alt+e":
 		m.clearInspect()
+	case "backspace", "delete", "ctrl+w", "ctrl+u", "ctrl+h":
+		// Protect the hidden composer draft from blind edits while inspectChrome
+		// hides the input box.
+		return true
 	default:
 		// Typing deliberately returns to the composer. Modified shortcuts retain
 		// their usual action, including copy and stop.

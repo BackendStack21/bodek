@@ -75,9 +75,11 @@ func (m *Model) header() string {
 	if m.logoCache == "" {
 		m.logoCache = th.logo.Render(gradient("⬡ bodek", th.grad[0], th.grad[1]))
 	}
-	logo := m.logoCache
+	logoBare := m.logoCache
+	logo := logoBare
 	// bodek's own version rides next to the logo; bare numbers get a v prefix
-	// to match the "odek vX.Y.Z" segment.
+	// to match the "odek vX.Y.Z" segment. Dropped first under width pressure
+	// so model name and context gauge survive on 80–110 col terminals.
 	if v := m.bodekVersion; v != "" {
 		if v[0] >= '0' && v[0] <= '9' {
 			v = "v" + v
@@ -89,77 +91,70 @@ func (m *Model) header() string {
 	if modelName == "" {
 		modelName = "default"
 	}
-	// The » badge marks a server streaming token/thinking deltas live (the
-	// same marker the WebUI's top bar carries). "»" replaces the earlier ⚡
-	// (U+26A1): that glyph is East-Asian-ambiguous and emoji-presentation-
-	// capable, so several terminals mis-width or mis-paint it inside styled
-	// runs — plain "»" is single-cell everywhere.
 	if m.serverStream {
 		modelName = "» " + modelName
 	}
 
-	// The left cluster, split around the model name: its truncation budget is
-	// computed against everything else once the segments are known.
-	head := logo + "   "
+	sep := th.headerMeta.Render(" · ")
+	head := logo + "  "
 	tail := ""
-	// A subtle, persistent marker while extended thinking is enabled — the
-	// same ✳ glyph the per-turn stat line uses to flag a thought turn.
 	if label := thinkingHeaderLabel(m.thinking); label != "" {
-		tail += th.headerMeta.Render("  ·  ✳ " + label)
+		tail += sep + th.headerMeta.Render("✳ "+label)
 	}
 	if inst := m.headerInstruments(); inst != "" {
-		tail += th.headerMeta.Render("  ·  ") + th.headerKey.Render(truncate(inst, 28))
+		tail += sep + th.headerKey.Render(truncate(inst, 28))
 	}
-	// Sandbox status, prominently colored: green ● when isolated, amber ▲
-	// when the agent has host access.
-	tail += th.headerMeta.Render("  ·  ") + m.sandboxBadge()
-	// Session spend rides the left cluster: main-loop tokens plus every
-	// finished sub-agent's reported cost; hidden until odek reports both
-	// token prices (never show a guessed $0).
+	tail += sep + m.sandboxBadge()
 	if inPrice, outPrice := m.prices(); inPrice > 0 && outPrice > 0 {
-		tail += th.headerMeta.Render("  ·  ") + th.headerKey.Render(formatUSD(costUSD(m.sessCtxTok, m.sessOutTok, inPrice, outPrice)+m.subCostTotal()))
+		tail += sep + th.headerKey.Render(formatUSD(costUSD(m.sessCtxTok, m.sessOutTok, inPrice, outPrice)+m.subCostTotal()))
 	}
 	status := m.statusBadge()
-	// The gauge is the header's sole token metric — session totals live in
-	// /stats and the per-turn stat line, so a fresh session never flashes
-	// placeholder zeros up here.
 	buildRight := func(gauge string) string {
 		right := gauge
 		if status != "" { // connection lamp; turn progress rides the status line
-			right += "   " + status
+			if right != "" {
+				right += "  " + status
+			} else {
+				right = status
+			}
 		}
 		return right
 	}
 
-	// The model name carries the slack: truncate it (with ellipsis) to what
-	// the bar can hold against the most-shed right cluster, so a long model
-	// ID can never push the header past headerHeight lines.
-	budget := m.width - lipgloss.Width(head) - lipgloss.Width(tail) - lipgloss.Width(buildRight("")) - 1 // gap
+	rightEmptyW := lipgloss.Width(buildRight(""))
+	tailW := lipgloss.Width(tail)
+	// Shed bodekVersion before squeezing the model name below 12 chars.
+	if m.width-lipgloss.Width(head)-tailW-rightEmptyW-1 < 12 {
+		head = logoBare + "  "
+	}
+	headW := lipgloss.Width(head)
+	budget := m.width - headW - tailW - rightEmptyW - 1
 	if budget < 4 {
-		budget = 4 // keep a few chars; the clamp below covers absurd widths
+		budget = 4
 	}
 	left := head + th.headerKey.Render(truncate(modelName, budget)) + tail
+	leftW := lipgloss.Width(left)
 
 	// Shed gauge detail under width pressure: full gauge → compact glyph+percent
 	// → no gauge at all. The final gap clamp only prevents a negative pad.
 	right := buildRight(m.ctxGauge(false))
-	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right)
+	rightW := lipgloss.Width(right)
+	gap := m.width - leftW - rightW
 	if gap < 1 {
 		right = buildRight(m.ctxGauge(true))
-		gap = m.width - lipgloss.Width(left) - lipgloss.Width(right)
+		rightW = lipgloss.Width(right)
+		gap = m.width - leftW - rightW
 	}
 	if gap < 1 {
 		right = buildRight("")
-		gap = m.width - lipgloss.Width(left) - lipgloss.Width(right)
+		rightW = rightEmptyW
+		gap = m.width - leftW - rightW
 	}
 	if gap < 1 {
 		gap = 1
 	}
 	bar := left + strings.Repeat(" ", gap) + right
-	// Absolute guarantee: relayout and the mouse offset math assume the
-	// header occupies exactly headerHeight rows, so clamp any residual
-	// overflow ANSI-safely to one line (a no-op whenever the bar fits).
-	if m.width > 0 && lipgloss.Width(bar) > m.width {
+	if m.width > 0 && leftW+gap+rightW > m.width {
 		bar = m.compactHeader(modelName, status)
 	}
 	return bar + "\n" + m.rule()
@@ -173,25 +168,28 @@ func (m *Model) compactHeader(modelName, status string) string {
 	if width < 32 {
 		safety = m.th.badgeWarn.Render("▲")
 		if m.sandbox {
-			safety = m.th.badgeOK.Render("●")
+			safety = m.th.badgeOK.Render("◆") // never reuse ● (reserved for connection lamp)
 		}
 	}
 	right := safety + "  " + status
-	if gauge := m.ctxGauge(true); gauge != "" && lipgloss.Width(right)+lipgloss.Width(gauge)+25 <= width {
+	rightW := lipgloss.Width(right)
+	if gauge := m.ctxGauge(true); gauge != "" && rightW+lipgloss.Width(gauge)+25 <= width {
 		right = gauge + "  " + right
+		rightW = lipgloss.Width(right)
 	}
-	if lipgloss.Width(right) >= width {
+	if rightW >= width {
 		return ansi.Truncate(status, width, "")
 	}
-	leftBudget := width - lipgloss.Width(right) - 1
+	leftBudget := width - rightW - 1
 	brand := m.th.logo.Render("⬡ bodek")
+	brandW := lipgloss.Width(brand)
 	left := brand
-	if leftBudget >= lipgloss.Width(brand)+5 {
-		left += "  " + m.th.headerKey.Render(truncate(modelName, leftBudget-lipgloss.Width(brand)-2))
+	if leftBudget >= brandW+5 {
+		left += "  " + m.th.headerKey.Render(truncate(modelName, leftBudget-brandW-2))
 	} else {
 		left = ansi.Truncate(brand, leftBudget, "")
 	}
-	return left + strings.Repeat(" ", max(1, width-lipgloss.Width(left)-lipgloss.Width(right))) + right
+	return left + strings.Repeat(" ", max(1, width-lipgloss.Width(left)-rightW)) + right
 }
 
 // ctxGauge renders the context-window usage indicator for the header right
@@ -303,7 +301,12 @@ func gaugeGlyph(r float64) string {
 // a quiet hairline keeps amber reserved for the wordmark and focus, and one
 // SGR span replaces a per-cell gradient on every frame.
 func (m *Model) rule() string {
-	return m.th.rule.Render(strings.Repeat("─", max(m.width, 1)))
+	w := max(m.width, 1)
+	if m.ruleWidth != w || m.ruleCache == "" {
+		m.ruleCache = m.th.rule.Render(strings.Repeat("─", w))
+		m.ruleWidth = w
+	}
+	return m.ruleCache
 }
 
 // statusBadge is the header's session-state lamp. Turn progress lives on
@@ -345,10 +348,12 @@ func (m *Model) statusLine() string {
 		label := "◌ disconnected · ⏎ retry"
 		if strings.HasPrefix(m.status, "reconnecting") {
 			label = fmt.Sprintf("◌ reconnecting · backoff %ds", int(reconnectBackoff(m.reconnAttempt).Seconds()))
+		} else if m.ta.Value() != "" {
+			label = "◌ disconnected · alt+r retry"
 		}
-		row := th.badgeDanger.Render(label)
+		row := "  " + th.badgeDanger.Render(label)
 		if w := lipgloss.Width(row); w > m.width {
-			row = ansi.Truncate(row, m.width-1, "") + "…"
+			row = ansi.Truncate(row, max(1, m.width-1), "") + "…"
 		}
 		return "\n" + row
 	}
@@ -368,23 +373,14 @@ func (m *Model) statusLine() string {
 	if e := m.elapsed(); e != "" {
 		el = th.headerMeta.Render(" · " + e)
 	}
-	// Held prompts ride the footer's queue chip alone (F1: single owner)
-	// — the shelf shows the count while the strip is folded.
 	q := ""
-	// Live plan strip: rides the same row,
-	// silent unless a run is active AND a plan exists — absence costs zero
-	// pixels. Bounded to a short label so small terminals keep the row sane.
 	strip := ""
 	if s := m.planStripLabel(); s != "" {
 		strip = th.acDetail.Render("   ▸ " + s)
 	}
-	// A blank row above separates the indicator from the transcript tail —
-	// inputAreaHeight accounts for it so the layout math stays exact. The
-	// row itself is hard-clamped: a wrapped status row costs a second line
-	// and breaks the height contract inputAreaHeight promised.
-	row := th.spinner.Render(m.sp.View()) + " " + th.statusBusy.Render(label) + el + q + strip
+	row := "  " + th.spinner.Render(m.sp.View()) + " " + th.statusBusy.Render(label) + el + q + strip
 	if w := lipgloss.Width(row); w > m.width {
-		row = ansi.Truncate(row, m.width-1, "") + "…" // shear with a marker, not silently
+		row = ansi.Truncate(row, max(1, m.width-1), "") + "…" // shear with a marker, not silently
 	}
 	return "\n" + row
 }
@@ -489,6 +485,7 @@ func (m *Model) hasLiveStepClock() bool {
 
 // refreshStreamingReplies glamour-renders open reply segments on the
 // coalesced flush so markdown layout stabilizes before the turn seals.
+// Segments whose text has not grown since their last render are skipped.
 func (m *Model) refreshStreamingReplies() {
 	i := m.cur()
 	if i < 0 || !m.msgs[i].streaming {
@@ -497,7 +494,11 @@ func (m *Model) refreshStreamingReplies() {
 	for j := range m.msgs[i].items {
 		it := &m.msgs[i].items[j]
 		if it.reply && strings.TrimSpace(it.text) != "" {
+			if it.rendered != "" && it.renderedLen == len(it.text) {
+				continue
+			}
 			it.rendered = m.render(it.text)
+			it.renderedLen = len(it.text)
 		}
 	}
 }
@@ -510,16 +511,27 @@ func (m *Model) refresh() {
 		return
 	}
 	stick := m.vp.AtBottom()
-	shelfRows := m.shelfHeight()
-	m.vpContent, m.vpLines = m.conversation(), nil
-	m.vp.SetContent(m.vpContent)
+	prefix, tail := m.conversationLines()
+	// Fast O(1) skip when the transcript is identical (idle chrome keystrokes,
+	// palette/panel navigation, approval countdown ticks).
+	if len(m.msgs) > 0 && len(tail) == 0 && m.vpTailEmpty && m.vpPrefixGen == m.convPrefixGen && m.vpContent == "" {
+		if (m.pinnedNotice() != "") != m.lastPinnedNotice {
+			m.relayout()
+			if stick {
+				m.vp.GotoBottom()
+			}
+		}
+		return
+	}
+	m.vpContent, m.vpLines = "", nil
+	m.vp.SetSplitLines(prefix, tail)
+	m.vpPrefixGen = m.convPrefixGen
+	m.vpTailEmpty = len(tail) == 0
 	m.reconcileSelection()
 	if stick {
 		m.vp.GotoBottom()
 	}
-	// Content can make the new-output shelf appear or disappear. Account for
-	// that row before drawing, including in very short approval layouts.
-	if m.shelfHeight() != shelfRows {
+	if (m.pinnedNotice() != "") != m.lastPinnedNotice {
 		m.relayout()
 		if stick {
 			m.vp.GotoBottom()
@@ -528,20 +540,41 @@ func (m *Model) refresh() {
 }
 
 func (m *Model) conversation() string {
+	prefix, tail := m.conversationLines()
+	if len(m.msgs) == 0 {
+		return strings.Join(tail, "\n")
+	}
+	if len(tail) == 0 {
+		return m.convPrefix
+	}
+	if len(prefix) == 0 {
+		return strings.Join(tail, "\n")
+	}
+	return m.convPrefix + "\n" + strings.Join(tail, "\n")
+}
+
+// conversationLines returns the transcript as (cached prefix lines, streaming
+// tail lines) so transcriptVP never copies or re-scans finalized turns on
+// streaming flushes.
+func (m *Model) conversationLines() (prefix, tailLines []string) {
 	if len(m.msgs) == 0 {
 		m.stepLineIndex = nil
 		m.turnLineIndex = nil
 		m.replyLineIndex = nil
-		return m.home()
+		m.msgLineIndex = nil
+		return nil, strings.Split(m.home(), "\n")
 	}
-	// Everything before the in-flight streaming message is stable, so cache its
-	// rendering (convPrefix) and re-render only the tail — a spinner tick would
-	// otherwise re-style every finalized message each frame. The cache is
-	// invalidated when the message list is replaced wholesale (clear, resume)
-	// or re-rendered (resize).
 	tail := len(m.msgs)
 	if i := m.cur(); i >= 0 {
 		tail = i
+	}
+	// Hot path: prefix cached, no streaming tail, no notices — zero copies!
+	if m.convCount == tail && tail == len(m.msgs) && len(m.notices) == 0 {
+		m.msgLineIndex = m.convPrefixMsgs
+		m.stepLineIndex = m.convPrefixRefs
+		m.turnLineIndex = m.convPrefixTurn
+		m.replyLineIndex = m.convPrefixReplies
+		return m.convPrefixSlice, nil
 	}
 	var refs []stepRef
 	var turns []stepRef
@@ -563,21 +596,16 @@ func (m *Model) conversation() string {
 		}
 	}
 	lineOffset := 0
-	blocks := make([]string, 0, tail+2)
 	if m.convCount == tail {
-		// Prefix unchanged since the last build (no finalize, invalidation, or
-		// resize): reuse the joined string and its cached line count instead
-		// of re-reading every block and re-joining — the hot path for the
-		// ~12 Hz render flush while a turn streams.
-		blocks = append(blocks, m.convPrefix)
 		refs = append(refs, m.convPrefixRefs...)
 		turns = append(turns, m.convPrefixTurn...)
 		replies = append(replies, m.convPrefixReplies...)
 		msgsIdx = append(msgsIdx, m.convPrefixMsgs...)
-		if m.convPrefix != "" {
+		if len(m.convPrefixSlice) > 0 {
 			lineOffset = m.convPrefixLines + 1
 		}
 	} else {
+		blocks := make([]string, 0, tail)
 		for i := 0; i < tail; i++ {
 			collectTurn(i, lineOffset)
 			c, r := m.msgBlockAt(i, lineOffset)
@@ -586,43 +614,55 @@ func (m *Model) conversation() string {
 			lineOffset += lineCount(c) + 1
 		}
 		m.convPrefix = strings.Join(blocks, turnSep)
-		m.convPrefixLines = lineCount(m.convPrefix)
+		if m.convPrefix == "" {
+			m.convPrefixSlice = nil
+			m.convPrefixLines = 0
+		} else {
+			m.convPrefixSlice = strings.Split(m.convPrefix, "\n")
+			m.convPrefixLines = len(m.convPrefixSlice)
+		}
+		m.convPrefixGen++
 		m.convPrefixRefs = refs[:len(refs):len(refs)]
 		m.convPrefixTurn = turns[:len(turns):len(turns)]
 		m.convPrefixReplies = replies[:len(replies):len(replies)]
 		m.convPrefixMsgs = msgsIdx[:len(msgsIdx):len(msgsIdx)]
 		m.convCount = tail
-		if m.convPrefix != "" {
+		if len(m.convPrefixSlice) > 0 {
 			lineOffset = m.convPrefixLines + 1
 		}
-		blocks = blocks[:0]
-		if m.convPrefix != "" {
-			blocks = append(blocks, m.convPrefix)
-		}
 	}
+	var tailBlocks []string
 	for i := tail; i < len(m.msgs); i++ {
 		if emptyStreamingTurn(m.msgs[i]) {
-			// Nothing to show yet: the top-bar spinner is the sole
-			// progress signal — no bare odek block, no placeholder.
 			continue
 		}
 		collectTurn(i, lineOffset)
 		s, r := m.renderMessage(m.msgs[i], i, lineOffset)
 		c := m.clampLines(s)
-		blocks = append(blocks, c)
+		tailBlocks = append(tailBlocks, c)
 		absorbRefs(r)
 		lineOffset += lineCount(c) + 1
 	}
-	if len(m.notices) > 0 {
+	if len(m.notices) > 0 && m.vp.AtBottom() {
 		if notes := m.renderNotices(); notes != "" {
-			blocks = append(blocks, m.clampLines(notes))
+			tailBlocks = append(tailBlocks, m.clampLines(notes))
 		}
 	}
 	m.msgLineIndex = msgsIdx
 	m.stepLineIndex = refs
 	m.turnLineIndex = turns
 	m.replyLineIndex = replies
-	return strings.Join(blocks, turnSep)
+	if len(tailBlocks) == 0 {
+		return m.convPrefixSlice, nil
+	}
+	joinedTail := strings.Join(tailBlocks, turnSep)
+	if len(m.convPrefixSlice) > 0 {
+		// turnSep between prefix and first tail block adds one blank line.
+		tailLines = append([]string{""}, strings.Split(joinedTail, "\n")...)
+	} else {
+		tailLines = strings.Split(joinedTail, "\n")
+	}
+	return m.convPrefixSlice, tailLines
 }
 
 // turnSep is one blank row between transcript cards — the same gap
@@ -704,14 +744,19 @@ func (m *Model) renderMessage(msg message, msgIdx, lineOffset int) (string, []st
 		if !msg.sentAt.IsZero() {
 			label += th.acDetail.Render(" · " + ago(msg.sentAt))
 		}
-		// Word-wrap the prompt to the viewport: without it clampLines
-		// hard-truncates over-wide lines and the transcript silently hides
-		// the tail of a long prompt.
+		// Indent user prompt body by 2 spaces (paste-clean, no border bar)
+		// so ❯ you / ⬡ odek stand cleanly in column 0.
 		body := msg.content
-		if w := m.vp.Width; w > 0 {
+		if w := m.vp.Width - 2; w > 0 {
 			body = ansi.Wrap(body, w, "")
 		}
-		return stackTurn(label, th.userBar.Render(body)), nil
+		lines := strings.Split(body, "\n")
+		for i, ln := range lines {
+			if ln != "" {
+				lines[i] = "  " + th.userBar.Render(ln)
+			}
+		}
+		return stackTurn(label, strings.Join(lines, "\n")), nil
 
 	case roleNote:
 		return th.sysBar.Width(m.cardSpan()).Render(msg.content), nil
@@ -736,7 +781,7 @@ func (m *Model) renderMessage(msg message, msgIdx, lineOffset int) (string, []st
 			// replaces the marker odek prepends, so the prose stays clean.
 			label += " " + th.badgeDanger.Render("✗ unverified")
 		}
-		rec := formatReceipt(scanReceipt(msg))
+		rec := formatReceipt(m.receiptFor(msgIdx, msg))
 		tallyShown := false
 		if msg.collapsed && !msg.streaming {
 			// (A2) Sealed-turn tally on a folded head: 'N tools · M agents · Ts' in
@@ -844,7 +889,8 @@ func (m *Model) renderMessage(msg message, msgIdx, lineOffset int) (string, []st
 				default:
 					body = thinkingExcerpt(t)
 				}
-				addBlock(th.asstWork.Render(m.renderIntentRail(body, it, msg)), false)
+				focused := m.inspect != nil && m.inspect.msgIdx == msgIdx && m.inspect.itemIdx == it && m.inspect.stepIdx < 0
+				addBlock(th.asstWork.Render(m.renderIntentRail(body, it, msg, focused)), false)
 				continue
 			}
 			if items[it].draft {
@@ -937,8 +983,17 @@ func (m *Model) renderDraft(it turnItem, itemIdx, msgIdx int) string {
 		}
 		return head
 	}
-	body := ansi.Wrap(strings.TrimSpace(it.text), max(m.cardInner()-2, 8), "")
-	return head + "\n" + th.thinkStyle.Render(body)
+	body := ansi.Wrap(strings.TrimSpace(it.text), max(m.cardInner()-5, 8), "")
+	rail := th.stepTree.Render("┊  ")
+	if sel {
+		rail = th.acSel.Render("┃  ")
+	}
+	var out []string
+	out = append(out, head)
+	for _, ln := range strings.Split(body, "\n") {
+		out = append(out, rail+th.thinkStyle.Render(ln))
+	}
+	return strings.Join(out, "\n")
 }
 
 // rawReplyMargin matches glamour's document margin, so a reply segment
@@ -972,8 +1027,12 @@ func (m *Model) answerCardBody(body string) (string, int) {
 	// Glamour resets styling after each span; without re-asserting the
 	// surface after every reset, the text would sit on the terminal's own
 	// background instead of the card.
+	if !m.cardBGValid {
+		m.cardBG = surfaceSGR(m.th.answerCard)
+		m.cardBGValid = true
+	}
 	card := m.th.answerCard.Width(m.cardSpan())
-	styled := card.Render(weaveSurface(body, surfaceSGR(m.th.answerCard)))
+	styled := card.Render(weaveSurface(body, m.cardBG))
 	return styled, lineCount(styled)
 }
 
@@ -1080,21 +1139,28 @@ func (m *Model) outputRowAccent() bool {
 	return m.busy && !m.reduceMotion
 }
 
-// renderIntentRail paints a reasoning block as a whispered plan: a faint
-// left rail, the excerpt (or full text when opened), and a meta line.
-func (m *Model) renderIntentRail(body string, itemIdx int, msg message) string {
+// renderIntentRail paints a reasoning block as a whispered plan: a continuous
+// left rail on every wrapped line, the excerpt (or full text when opened),
+// and a meta line (highlighted when focused in inspect mode).
+func (m *Model) renderIntentRail(body string, itemIdx int, msg message, focused bool) string {
 	th := m.th
 	w := max(m.vp.Width-6, 8)
 	var it turnItem
 	if itemIdx >= 0 && itemIdx < len(msg.items) {
 		it = msg.items[itemIdx]
 	}
+	rail := th.stepTree.Render("┊  ")
+	if focused {
+		rail = th.acSel.Render("┃  ")
+	}
 	var lines []string
 	for _, ln := range strings.Split(body, "\n") {
 		if strings.TrimSpace(ln) == "" {
 			continue
 		}
-		lines = append(lines, th.thinkStyle.Width(w).Render("┊  "+ln))
+		for _, seg := range strings.Split(ansi.Wrap(ln, w, ""), "\n") {
+			lines = append(lines, rail+th.thinkStyle.Render(seg))
+		}
 	}
 	if len(lines) == 0 {
 		return ""
@@ -1106,7 +1172,11 @@ func (m *Model) renderIntentRail(body string, itemIdx int, msg message) string {
 	if n := thinkingBeats(msg); n > 1 {
 		meta += fmt.Sprintf(" · beat %d/%d", thinkingBeatIndex(msg, itemIdx), n)
 	}
-	lines = append(lines, th.statsDim.Render(meta))
+	if focused {
+		lines = append(lines, th.acSel.Render("› "+meta))
+	} else {
+		lines = append(lines, th.statsDim.Render(meta))
+	}
 	return strings.Join(lines, "\n")
 }
 
@@ -1127,23 +1197,59 @@ func lineCount(s string) int {
 // the source of truth for the click/scroll hit-test indices below the block.
 // Per-line truncate — never pad — so the line count is strictly preserved.
 func (m *Model) clampLines(s string) string {
-	if s == "" || m.vp.Width < 1 {
+	maxW := m.vp.Width
+	if s == "" || maxW < 1 {
 		return s
 	}
-	if !strings.Contains(s, "\x1b[") && !strings.Contains(s, "\t") && lipgloss.Width(s) <= m.vp.Width {
-		return s // single short unstyled line: untouched
-	}
-	lines := strings.Split(s, "\n")
-	for i, ln := range lines {
-		if strings.Contains(ln, "\t") {
-			ln = strings.ReplaceAll(ln, "\t", "    ") // expand BEFORE measuring — a tab is up to 8 columns
+	// Zero-allocation scan: only allocate a builder if a line actually needs
+	// tab expansion or width truncation. Since valid UTF-8 display width is
+	// always <= byte length, short lines without tabs skip lipgloss.Width.
+	var b strings.Builder
+	modified := false
+	pos := 0
+	for pos <= len(s) {
+		end := strings.IndexByte(s[pos:], '\n')
+		var ln string
+		if end < 0 {
+			ln = s[pos:]
+		} else {
+			ln = s[pos : pos+end]
 		}
-		if w := lipgloss.Width(ln); w > m.vp.Width {
-			ln = ansi.Truncate(ln, m.vp.Width, "")
+		out := ln
+		changed := false
+		if strings.IndexByte(out, '\t') >= 0 {
+			out = strings.ReplaceAll(out, "\t", "    ")
+			changed = true
 		}
-		lines[i] = ln
+		if len(out) > maxW {
+			if isASCIIPrintable(out) {
+				out = out[:maxW]
+				changed = true
+			} else if lipgloss.Width(out) > maxW {
+				out = ansi.Truncate(out, maxW, "")
+				changed = true
+			}
+		}
+		if changed && !modified {
+			b.Grow(len(s))
+			b.WriteString(s[:pos])
+			modified = true
+		}
+		if modified {
+			b.WriteString(out)
+			if end >= 0 {
+				b.WriteByte('\n')
+			}
+		}
+		if end < 0 {
+			break
+		}
+		pos += end + 1
 	}
-	return strings.Join(lines, "\n")
+	if !modified {
+		return s
+	}
+	return b.String()
 }
 
 // turnStatFoot is the right-aligned sealed telemetry row under a finalized
@@ -1163,18 +1269,26 @@ func (m *Model) turnStatFoot(msg message) string {
 	if msg.failed {
 		outcome = "✗ failed"
 	}
-	parts := []string{outcome}
+	var restParts []string
 	if ts.wall > 0 {
-		parts = append(parts, formatDuration(ts.wall))
+		restParts = append(restParts, formatDuration(ts.wall))
 	} else if ts.latency > 0 {
-		parts = append(parts, fmt.Sprintf("%.1fs", ts.latency))
+		restParts = append(restParts, fmt.Sprintf("%.1fs", ts.latency))
 	}
 	if ts.toolCount > 0 {
-		parts = append(parts, plural(ts.toolCount, "tool", "tools"))
+		restParts = append(restParts, plural(ts.toolCount, "tool", "tools"))
 	}
 	if inPrice, outPrice := m.prices(); inPrice > 0 && outPrice > 0 {
-		parts = append(parts, formatUSD(costUSD(ts.ctxTok, ts.outTok, inPrice, outPrice)))
+		restParts = append(restParts, formatUSD(costUSD(ts.ctxTok, ts.outTok, inPrice, outPrice)))
 	}
+	if msg.failed || msg.unverified {
+		line := m.th.badgeDanger.Render(outcome)
+		if len(restParts) > 0 {
+			line += m.th.statsDim.Render(" · " + strings.Join(restParts, " · "))
+		}
+		return m.alignTurnStat(ansi.Truncate(line, max(1, m.vp.Width-2), "…"))
+	}
+	parts := append([]string{outcome}, restParts...)
 	return m.alignTurnStat(m.th.statsDim.Render(truncate(strings.Join(parts, " · "), m.vp.Width-2)))
 }
 
@@ -1337,12 +1451,14 @@ func (m *Model) renderStep(s step, streaming bool, msgIdx, stepIdx, startLine in
 		glyph = "▸"
 		icon = th.stepRun.Render(glyph)
 	}
-	chevron := th.stepTree.Render("▶")
+	chevGlyph := "▶"
 	if expanded {
-		chevron = th.stepTree.Render("▼")
+		chevGlyph = "▼"
 	}
-	if m.inspect != nil && m.inspect.msgIdx == msgIdx && m.inspect.stepIdx == stepIdx {
-		chevron = th.acSel.Render("›")
+	focused := m.inspect != nil && m.inspect.msgIdx == msgIdx && m.inspect.stepIdx == stepIdx
+	chevron := th.acDetail.Render(chevGlyph)
+	if focused {
+		chevron = th.acSel.Render(chevGlyph)
 	}
 	right := ""
 	live := !s.done && streaming
@@ -1647,6 +1763,20 @@ func (m *Model) renderNotices() string {
 	return line
 }
 
+// pinnedNotice returns the active notice row for fixed chrome whenever the
+// reader is scrolled up in history, so turn-jump, mark, queue, and job-exit
+// notices are never hidden off-screen below the viewport.
+func (m *Model) pinnedNotice() string {
+	if len(m.notices) == 0 || m.vp.AtBottom() || len(m.msgs) == 0 {
+		return ""
+	}
+	n := m.renderNotices()
+	if n == "" {
+		return ""
+	}
+	return "  " + ansi.Truncate(n, max(1, m.width-2), "…")
+}
+
 // ── input / approval area ─────────────────────────────────────────────────
 func (m *Model) inputArea() string {
 	if m.inspectChrome() {
@@ -1658,9 +1788,13 @@ func (m *Model) inputArea() string {
 				label += " · " + sanitize(s.arg)
 			}
 		}
-		return m.th.footer.Render(truncate("  inspect "+label+" · Esc draft", m.width))
+		return m.th.footer.Render(truncate("  inspect "+label+" · ↑↓ move · ⏎ toggle · Esc draft", m.width))
 	}
-	box := m.th.inputBox.Width(m.cardWidth()).Render(m.ta.View())
+	boxStyle := m.th.inputBox
+	if m.panel == panelNone && !m.popover && !m.pal.open && !m.find.open && m.curApproval() == nil && m.clarify == nil && !m.qfocus {
+		boxStyle = boxStyle.BorderForeground(m.th.scroll.GetForeground())
+	}
+	box := boxStyle.Width(m.cardWidth()).Render(m.ta.View())
 	var above []string
 	if m.curApproval() != nil && !m.pal.open {
 		above = append(above, m.approvalPanel())
@@ -1675,6 +1809,9 @@ func (m *Model) inputArea() string {
 	} else if m.ac.open {
 		above = append(above, m.acPopup())
 	}
+	if pn := m.pinnedNotice(); pn != "" {
+		above = append(above, pn)
+	}
 	if s := m.shelfView(); s != "" {
 		above = append(above, s)
 	}
@@ -1684,8 +1821,8 @@ func (m *Model) inputArea() string {
 	return strings.Join(above, "\n") + "\n" + box
 }
 
-// acPopup renders the @-reference completion box. Its height must match
-// autocomplete.height() so the layout math stays exact.
+// acPopup renders the @-reference or / command completion box, windowed to
+// acRowLimit so typing / never overflows short terminals.
 func (m *Model) acPopup() string {
 	th := m.th
 	innerW := m.cardInner()
@@ -1694,9 +1831,15 @@ func (m *Model) acPopup() string {
 	if m.ac.mode == acCmd {
 		label, hint = "commands", "  ↑↓ select · ⇥ complete · ⏎ run · esc cancel"
 	}
+	countStr := ""
+	if n := len(m.ac.items); n > 0 {
+		countStr = fmt.Sprintf("  %d/%d", m.ac.sel+1, n)
+	}
 	title := th.acTitle.Render(label)
-	if lipgloss.Width(label)+lipgloss.Width(hint) <= innerW {
-		title += th.acDim.Render(hint)
+	if lipgloss.Width(label)+lipgloss.Width(hint)+len(countStr) <= innerW {
+		title += th.acDim.Render(hint + countStr)
+	} else if countStr != "" && lipgloss.Width(label)+len(countStr) <= innerW {
+		title += th.acDim.Render(countStr)
 	}
 
 	var rows []string
@@ -1710,7 +1853,20 @@ func (m *Model) acPopup() string {
 		}
 		rows = append(rows, th.acDim.Render("no matching "+noun))
 	default:
-		for i, it := range m.ac.items {
+		lim := m.acRowLimit()
+		start := 0
+		items := m.ac.items
+		if len(items) > lim {
+			start = m.ac.sel - lim/2
+			if start < 0 {
+				start = 0
+			}
+			if start+lim > len(items) {
+				start = len(items) - lim
+			}
+			items = items[start : start+lim]
+		}
+		for i, it := range items {
 			// Truncate in plain text first so styled rows never wrap.
 			budget := innerW - 4 // prefix(2) + icon(1) + space(1)
 			lab := truncate(collapse(it.Label), budget)
@@ -1721,7 +1877,7 @@ func (m *Model) acPopup() string {
 			}
 			icon := th.acIcon.Render(resourceGlyph(it.Type))
 			prefix, lbl := "  ", th.acItem.Render(lab)
-			if i == m.ac.sel {
+			if start+i == m.ac.sel {
 				prefix, lbl = th.acSel.Render("› "), th.acSel.Render(lab)
 			}
 			rows = append(rows, prefix+icon+" "+lbl+det)
@@ -1755,6 +1911,9 @@ func (m *Model) approvalBody() string {
 		return ""
 	}
 	head := th.apprHead.Render("⚠ approval required")
+	if a.Risk == "high" {
+		head += th.apprBody.Render(" · ") + th.badgeDanger.Render("HIGH RISK")
+	}
 	// The queue count lives in the footer alone ("N more queued") — the
 	// card head does not repeat it.
 	if a.IsOperation {
@@ -1885,17 +2044,27 @@ func (m *Model) approvalActionRow(a *client.Event, budget int) string {
 	th := m.th
 	type hint struct{ key, text string }
 	var hints []hint
+	hasDraft := m.ta.Value() != ""
 	switch {
 	case a.Friction && m.apprEditing:
 		hints = []hint{{"type approve + ⏎", ""}, {"Alt+D", "deny"}}
 	case a.Friction:
-		// Same two-step contract as the friction line above: 'a' opens the
-		// confirm editor, it never approves on its own.
-		hints = []hint{{"a", "confirm → type approve"}, {"d", "deny"}}
+		if hasDraft {
+			hints = []hint{{"Alt+A", "confirm → type approve"}, {"Alt+D", "deny"}}
+		} else {
+			hints = []hint{{"a", "confirm → type approve"}, {"d", "deny"}}
+		}
 	default:
-		hints = []hint{{"a", "allow once"}, {"d", "deny"}}
-		if a.AllowTrust {
-			hints = append(hints, hint{"t", "trust class"})
+		if hasDraft {
+			hints = []hint{{"Alt+A", "allow once"}, {"Alt+D", "deny"}}
+			if a.AllowTrust {
+				hints = append(hints, hint{"Alt+T", "trust class"})
+			}
+		} else {
+			hints = []hint{{"a", "allow once"}, {"d", "deny"}}
+			if a.AllowTrust {
+				hints = append(hints, hint{"t", "trust class"})
+			}
 		}
 	}
 	render := func(hs []hint) string {
@@ -1917,15 +2086,19 @@ func (m *Model) approvalActionRow(a *client.Event, budget int) string {
 }
 
 // ── footer ────────────────────────────────────────────────────────────────
+func (m *Model) hintPair(k, desc string) string {
+	if desc == "" {
+		return m.th.footerKey.Render(k)
+	}
+	return m.th.footerKey.Render(k) + m.th.footer.Render(" "+desc)
+}
+
 func (m *Model) footer() string {
-	return ansi.Truncate(m.footerContent(), max(1, m.width), "")
+	return m.footerContent()
 }
 
 func (m *Model) footerContent() string {
 	th := m.th
-	if m.confirm == confirmCancel {
-		return m.panelFooter("stop running turn?", "y stop", "other key keeps running")
-	}
 	// The quit gate outranks every context — ^C can arm it from panels,
 	// overlays, approvals, and the composer alike, so the gate must show
 	// wherever that keypress landed.
@@ -1936,57 +2109,95 @@ func (m *Model) footerContent() string {
 			th.footer.Render("any other key cancels"),
 		)
 	}
+	if m.confirm == confirmStopJob {
+		return m.panelFooter(
+			th.footerDanger.Render("stop this background job?"),
+			th.footerKey.Render("y")+th.footerDanger.Render(" stop"),
+			th.footer.Render("any other key cancels"),
+		)
+	}
+	if m.confirm == confirmQueueDelete {
+		return m.panelFooter(
+			th.footerDanger.Render("delete this queued prompt?"),
+			th.footerKey.Render("y")+th.footerDanger.Render(" delete"),
+			th.footer.Render("any other key cancels"),
+		)
+	}
 	if l := m.link; l != nil {
 		if m.linkCopies(l) {
-			return m.panelFooter("⏎ copy link", "esc cancel")
+			return m.panelFooter(m.hintPair("⏎", "copy link"), m.hintPair("esc", "cancel"))
 		}
-		return m.panelFooter("⏎ open", "c copy", "esc cancel")
+		return m.panelFooter(m.hintPair("⏎", "open"), m.hintPair("c", "copy"), m.hintPair("esc", "cancel"))
 	}
 	if m.pal.open {
-		action := "⏎ run"
+		action := "run"
 		if m.pal.mode == palModeThemes {
-			action = "⏎ apply"
+			action = "apply"
 		}
-		return m.panelFooter("↑↓ select", action, "esc close")
+		return m.panelFooter(m.hintPair("↑↓", "select"), m.hintPair("⏎", action), m.hintPair("esc", "close"))
+	}
+	if m.popover {
+		return m.panelFooter(m.hintPair("↑↓", "scroll"), m.hintPair("r", "refresh"), m.hintPair("esc", "close"))
+	}
+	if m.clarify != nil {
+		return m.panelFooter(m.hintPair("⏎", "send answer"), m.hintPair("⇧⏎", "newline"), m.hintPair("Pg↑↓", "scroll"))
 	}
 	if a := m.curApproval(); a != nil {
 		if a.Friction && m.apprEditing {
-			return m.panelFooter("approve + ⏎", "Alt+D deny", "esc compose")
+			return m.panelFooter(m.hintPair("approve + ⏎", ""), m.hintPair("Alt+D", "deny"), m.hintPair("esc", "compose"))
 		}
+		hasDraft := m.ta.Value() != ""
 		if m.width < 56 {
 			if m.width < 35 {
+				if hasDraft {
+					return ansi.Truncate("  Alt+A once · Alt+D deny · Tab", max(1, m.width), "")
+				}
 				return ansi.Truncate("  a once · d deny · Tab", max(1, m.width), "")
 			}
 			if a.AllowTrust && !a.Friction {
-				return ansi.Truncate("a once · d deny · t trust class · Tab", max(1, m.width), "")
+				if hasDraft {
+					return ansi.Truncate("  Alt+A once · Alt+D deny · Alt+T trust · Tab", max(1, m.width), "")
+				}
+				return ansi.Truncate("  a once · d deny · t trust class · Tab", max(1, m.width), "")
+			}
+			if hasDraft {
+				return ansi.Truncate("  Alt+A allow · Alt+D deny · Tab details", max(1, m.width), "")
 			}
 			return ansi.Truncate("  a allow once · d deny · Tab details", max(1, m.width), "")
 		}
-		hints := []string{"a allow once", "d deny"}
-		if a.AllowTrust && !a.Friction {
-			hints = append(hints, "t trust class")
+		var hints []string
+		if hasDraft {
+			hints = []string{m.hintPair("Alt+A", "allow once"), m.hintPair("Alt+D", "deny")}
+			if a.AllowTrust && !a.Friction {
+				hints = append(hints, m.hintPair("Alt+T", "trust class"))
+			}
+		} else {
+			hints = []string{m.hintPair("a", "allow once"), m.hintPair("d", "deny")}
+			if a.AllowTrust && !a.Friction {
+				hints = append(hints, m.hintPair("t", "trust class"))
+			}
 		}
 		if len(m.approvals) > 1 {
-			hints = append(hints, fmt.Sprintf("%d queued", len(m.approvals)-1))
+			hints = append(hints, th.footer.Render(fmt.Sprintf("%d queued", len(m.approvals)-1)))
 		}
-		hints = append(hints, "Tab details")
+		hints = append(hints, m.hintPair("Tab", "details"))
 		return m.panelFooter(hints...)
 	}
 	if m.disconn {
 		if m.status == "server shut down" {
-			// Deliberate shutdown — ⏎ respawns a fresh instance, the same
-			// promise the shutdown note makes; "retry" would contradict it.
-			return "  " + th.footer.Render("server shut down · ") +
-				th.footerKey.Render("⏎") + th.footer.Render(" fresh instance · ^C to quit")
+			return ansi.Truncate("  "+th.footer.Render("server shut down · ")+
+				th.footerKey.Render("⏎")+th.footer.Render(" fresh instance · ^C to quit"), max(1, m.width), "")
 		}
 		hints := []string{th.footer.Render("connection closed")}
-		// Retry rides ⏎ on an empty input — a character key would hijack
-		// typing, and a preserved draft must keep typing normally.
-		if m.opts.Reconnect != nil && m.ta.Value() == "" {
-			hints = append(hints, th.footerKey.Render("⏎")+th.footer.Render(" retry"))
+		if m.opts.Reconnect != nil {
+			if m.ta.Value() == "" {
+				hints = append(hints, th.footerKey.Render("⏎")+th.footer.Render(" retry"))
+			} else {
+				hints = append(hints, th.footerKey.Render("alt+r")+th.footer.Render(" retry"))
+			}
 		}
 		hints = append(hints, th.footer.Render("^C to quit"))
-		return "  " + strings.Join(hints, th.footerSep.Render(" · "))
+		return ansi.Truncate("  "+strings.Join(hints, th.footerSep.Render(" · ")), max(1, m.width), "")
 	}
 	if m.panel == panelSessions {
 		if m.panelEdit == panelEditSearch {
@@ -2142,13 +2353,43 @@ func (m *Model) footerContent() string {
 			th.footer.Render("esc close"),
 		)
 	}
+	if m.panel == panelJobs {
+		if m.panelDetail {
+			return m.panelFooter(
+				m.hintPair("↑↓", "scroll"),
+				m.hintPair("f", "more output"),
+				m.hintPair("esc", "back"),
+			)
+		}
+		return m.panelFooter(
+			m.hintPair("↑↓", "select"),
+			m.hintPair("⏎", "output"),
+			m.hintPair("s", "stop"),
+			m.hintPair("r", "refresh"),
+			th.footer.Render("]/[ tabs"),
+			m.hintPair("esc", "close"),
+		)
+	}
+	if m.panel == panelPlan {
+		if m.panelDetail {
+			return m.panelFooter(m.hintPair("↑↓", "scroll"), m.hintPair("esc", "back"))
+		}
+		return m.panelFooter(
+			m.hintPair("↑↓", "select"),
+			m.hintPair("⏎", "detail"),
+			m.hintPair("r", "refresh"),
+			th.footer.Render("]/[ tabs"),
+			m.hintPair("esc", "close"),
+		)
+	}
 	if m.panel == panelQueue {
 		return m.panelFooter(
-			th.footerKey.Render("↑↓")+th.footer.Render(" select"),
-			th.footerKey.Render("←→")+th.footer.Render(" priority"),
-			th.footerKey.Render("⏎")+th.footer.Render(" send now"),
-			th.footerKey.Render("d")+th.footer.Render(" delete → y"),
-			th.footer.Render("esc close"),
+			m.hintPair("↑↓", "select"),
+			m.hintPair("←→", "priority"),
+			m.hintPair("⏎", "send"),
+			m.hintPair("e", "edit"),
+			m.hintPair("d", "delete"),
+			m.hintPair("esc", "close"),
 		)
 	}
 	if m.panel == panelSkills {
@@ -2218,6 +2459,15 @@ func (m *Model) footerContent() string {
 			th.footer.Render("any other key cancels"),
 		)
 	}
+	if m.qfocus {
+		return m.panelFooter(
+			m.hintPair("↑↓", "select"),
+			m.hintPair("←→", "move"),
+			m.hintPair("e", "edit"),
+			m.hintPair("d", "delete"),
+			m.hintPair("esc", "done"),
+		)
+	}
 	if m.validInspect() {
 		if m.inspect.stepIdx >= 0 {
 			if m.width < 56 {
@@ -2226,9 +2476,9 @@ func (m *Model) footerContent() string {
 				}
 				return ansi.Truncate("  Alt+I copy · Enter open · Esc", max(1, m.width), "")
 			}
-			return m.panelFooter("↑↓ next", "⏎ expand", "Pg↑↓ page", "Alt+I copy call", "esc compose")
+			return m.panelFooter(m.hintPair("↑↓", "next"), m.hintPair("⏎", "expand"), m.hintPair("Pg↑↓", "page"), m.hintPair("Alt+I", "copy call"), m.hintPair("esc", "compose"))
 		}
-		return m.panelFooter("↑↓ next", "⏎ expand", "esc compose")
+		return m.panelFooter(m.hintPair("↑↓", "next"), m.hintPair("⏎", "expand"), m.hintPair("esc", "compose"))
 	}
 	// The status bar carries no static key cheatsheet (the welcome splash and
 	// /help cover that) — only the live run state: a cancel hint while busy on
@@ -2343,7 +2593,7 @@ func (m *Model) panelFooter(hints ...string) string {
 	if out != "" {
 		out += sep
 	}
-	return ansi.Truncate(out+last, max(1, m.width), "")
+	return ansi.Truncate(prefix+out+last, max(1, m.width), "")
 }
 
 // ── small helpers ─────────────────────────────────────────────────────────

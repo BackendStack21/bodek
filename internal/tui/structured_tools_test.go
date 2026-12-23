@@ -17,7 +17,7 @@ func TestRetiredToolsHaveNoTypedRendering(t *testing.T) {
 			if toolGlyph(variant) != "✦" || isShellTool(variant) || isSearchTool(variant) || fileReadTool(variant) || touchedPath(variant, "a.go") != "" {
 				t.Errorf("%q matched a supported tool family", variant)
 			}
-			if got := toolProgress(variant, "go test ./..."); got != "🔧 running "+variant {
+			if got := toolProgress(variant, "go test ./..."); got != "running "+variant {
 				t.Errorf("retired progress = %q", got)
 			}
 			if got := invocationText(step{name: variant, callArgs: `{"command":"go test ./..."}`}); !strings.HasPrefix(got, "invocation · arguments\n") {

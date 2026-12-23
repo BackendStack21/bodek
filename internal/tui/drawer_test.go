@@ -24,7 +24,7 @@ func TestDrawerRunsTab(t *testing.T) {
 		t.Fatalf("runs = %d", len(m.runs))
 	}
 	out := plain(m.View())
-	for _, want := range []string{"runs", "sessions", "events", "⏳", "waiting_approval", "✓", "approval"} {
+	for _, want := range []string{"runs", "sessions", "events", "◷", "waiting_approval", "✓", "approval"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("runs tab missing %q:\n%s", want, out)
 		}
@@ -228,28 +228,35 @@ func TestRunsApprovalsRefresh(t *testing.T) {
 	}
 }
 
-// TestDrawerTitleCollapsedStrip guards the drawer title line on narrow
-// terminals: the collapsed tab strip must read as a position ("tab 7/10"),
-// never a bare ellipsis or a repeat of the active tab name beside the title.
-// The full strip still renders when there is room.
+// TestDrawerTitleCollapsedStrip guards the drawer title line across narrow,
+// medium, and wide terminals: at 80 cols a sliding window shows neighboring
+// tabs without duplicating the active tab name; at very narrow widths it falls
+// back to "tab 7/10"; at wide widths all 10 tabs render inline.
 func TestDrawerTitleCollapsedStrip(t *testing.T) {
 	m := newTestModel()
 	m.resize(80, 40)
 	m.runCommandLine("/memory")
-	narrow := plain(m.renderPanel(80, 20))
-	title := strings.SplitN(narrow, "\n", 3)
+	mid := plain(m.renderPanel(80, 20))
+	title := strings.SplitN(mid, "\n", 3)
 	if len(title) < 2 {
-		t.Fatalf("panel has no title line: %q", narrow)
+		t.Fatalf("panel has no title line: %q", mid)
 	}
 	line := title[1]
 	if strings.Contains(line, "…") {
-		t.Errorf("collapsed title has a bare ellipsis: %q", line)
+		t.Errorf("sliding title has a bare ellipsis: %q", line)
 	}
-	if strings.Contains(line, "7 memory") {
-		t.Errorf("collapsed title repeats the active tab: %q", line)
+	if strings.Count(line, "memory") != 1 {
+		t.Errorf("sliding title should name active tab once, got: %q", line)
 	}
-	if !strings.Contains(line, "tab 7/10") {
-		t.Errorf("collapsed title missing position readout: %q", line)
+	if !strings.Contains(line, "7/10") {
+		t.Errorf("sliding title missing position readout: %q", line)
+	}
+
+	m.resize(24, 40)
+	narrow := plain(m.renderPanel(24, 20))
+	narrowLine := strings.SplitN(narrow, "\n", 3)[1]
+	if !strings.Contains(narrowLine, "tab 7/10") {
+		t.Errorf("narrow title missing fallback readout: %q", narrowLine)
 	}
 
 	m.resize(240, 40)

@@ -285,7 +285,7 @@ func TestSessionsPanelSearchAndPin(t *testing.T) {
 	if !m.sessions[0].Pinned {
 		t.Errorf("pin not applied: %+v", m.sessions[0])
 	}
-	if !strings.Contains(plain(m.View()), "📌") {
+	if !strings.Contains(plain(m.View()), "★") {
 		t.Error("pin marker missing from rows")
 	}
 

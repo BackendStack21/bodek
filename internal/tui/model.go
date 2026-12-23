@@ -2,14 +2,15 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textarea"
-	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
@@ -78,14 +79,16 @@ type stepRef struct {
 // block, a tool call, or a response text segment (one think→reply cycle),
 // in arrival order.
 type turnItem struct {
-	thinking bool          // true = reasoning block
-	reply    bool          // true = response text segment
-	text     string        // thinking / reply text (stored in full)
-	stepIdx  int           // index into msg.steps when a tool call
-	open     bool          // reasoning: user wants the full block (live turns auto-open)
-	rendered string        // cached glamour render (finalized reply segments)
-	started  time.Time     // reasoning: when the block opened; zero on replay
-	dur      time.Duration // reasoning: sealed when the cycle yields; 0 while live
+	thinking    bool          // true = reasoning block
+	reply       bool          // true = response text segment
+	text        string        // thinking / reply text (stored in full)
+	textBuf     []byte        // append-only streaming buffer backing text
+	stepIdx     int           // index into msg.steps when a tool call
+	open        bool          // reasoning: user wants the full block (live turns auto-open)
+	rendered    string        // cached glamour render (reply segments)
+	renderedLen int           // len(text) when rendered was produced
+	started     time.Time     // reasoning: when the block opened; zero on replay
+	dur         time.Duration // reasoning: sealed when the cycle yields; 0 while live
 
 	// draft marks a reply the engine superseded by re-asking the model
 	// (answer_superseded): it folds to one row and opens like reasoning.
@@ -127,23 +130,27 @@ type turnStats struct {
 
 // message is one entry in the transcript.
 type message struct {
-	role       role
-	content    string // raw text/markdown
-	rendered   string // cached glamour render (assistant, finalized)
-	thinking   string // captured reasoning for this turn (finalized)
-	steps      []step
-	items      []turnItem // chronological timeline of reasoning blocks and tool calls
-	streaming  bool
-	stats      *turnStats // finalized-turn telemetry; nil while streaming / for history
-	raw        bool       // content is pre-styled; render verbatim, never re-render
-	help       bool       // raw /help card: regenerated (not glamour) on theme switch
-	sentAt     time.Time  // user turns: when the prompt was submitted (drives the head's age)
-	collapsed  bool       // turn card folded to its head + summary line (c)
-	systemWake bool       // server-initiated turn (background-job wake): marker on the card
-	failed     bool       // the run ended in error — ✗ marks the turn head (in-session state; replay does not restore it)
-	unverified bool       // the final answer failed odek's verification (done.verified, or a persisted marker on replay)
-	committed  int        // live turns: items before this index are final (bulk text, a shipping verdict) and paint before done (see heldFrom)
-	paintLive  bool       // live turn on an engine that never supersedes answers (odek < v2.33): nothing is held
+	role         role
+	content      string // raw text/markdown
+	contentBuf   []byte // append-only streaming buffer backing content
+	rendered     string // cached glamour render (assistant, finalized)
+	thinking     string // captured reasoning for this turn (finalized)
+	steps        []step
+	items        []turnItem // chronological timeline of reasoning blocks and tool calls
+	receiptCache receipt    // incremental receipt cached across completed steps
+	receiptSteps int        // number of completed steps folded into receiptCache
+	receiptFiles map[string]struct{}
+	streaming    bool
+	stats        *turnStats // finalized-turn telemetry; nil while streaming / for history
+	raw          bool       // content is pre-styled; render verbatim, never re-render
+	help         bool       // raw /help card: regenerated (not glamour) on theme switch
+	sentAt       time.Time  // user turns: when the prompt was submitted (drives the head's age)
+	collapsed    bool       // turn card folded to its head + summary line (c)
+	systemWake   bool       // server-initiated turn (background-job wake): marker on the card
+	failed       bool       // the run ended in error — ✗ marks the turn head (in-session state; replay does not restore it)
+	unverified   bool       // the final answer failed odek's verification (done.verified, or a persisted marker on replay)
+	committed    int        // live turns: items before this index are final (bulk text, a shipping verdict) and paint before done (see heldFrom)
+	paintLive    bool       // live turn on an engine that never supersedes answers (odek < v2.33): nothing is held
 
 	plainPrinted int // reply bytes already emitted to linear scrollback
 }
@@ -228,10 +235,11 @@ type Model struct {
 	plain        bool // linear mode: scrollback transcript, minimal chrome (--plain)
 	reduceMotion bool // calmer transcript: slower clock lane, no accent pulses
 
-	width, height int
-	ready         bool
+	width, height    int
+	ready            bool
+	lastPinnedNotice bool
 
-	vp   viewport.Model
+	vp   transcriptVP
 	ta   textarea.Model
 	sp   spinner.Model
 	glam *glamour.TermRenderer
@@ -435,11 +443,21 @@ type Model struct {
 	glamWrap  int    // wrap width m.glam was built for; -1 forces rebuild (theme switch)
 	logoCache string // cached gradient logo (width-independent)
 
-	canvasFG, canvasBG string // cached paintCanvas probe colors for the active theme
-	canvasSGRValid     bool   // canvasFG/BG populated; cleared on theme switch
+	canvasFG, canvasBG string            // cached paintCanvas probe colors for the active theme
+	canvasReplacer     *strings.Replacer // cached per-theme SGR replacer for paintCanvas
+	canvasPad          string            // cached spaces buffer for paintCanvas
+	canvasSGRValid     bool              // canvasFG/BG populated; cleared on theme switch
+	cardBG             string            // cached surfaceSGR(answerCard); cleared on theme switch
+	cardBGValid        bool
+	ruleCache          string // cached horizontal rule for ruleWidth
+	ruleWidth          int
 
 	convPrefix        string          // joined finalized prefix (assembled from msgBlocks)
-	convPrefixLines   int             // lineCount(convPrefix), cached so refresh skips re-measuring
+	convPrefixSlice   []string        // cached split lines of convPrefix (shared by transcriptVP)
+	convPrefixLines   int             // len(convPrefixSlice), cached so refresh skips re-measuring
+	convPrefixGen     int             // bumped whenever convPrefixSlice rebuilds
+	vpPrefixGen       int             // convPrefixGen last loaded into vp
+	vpTailEmpty       bool            // whether last refresh had zero tail lines
 	convPrefixRefs    []stepRef       // step header line index for the cached prefix
 	convPrefixTurn    []stepRef       // turn-head line index for the cached prefix (stepIdx -1)
 	convPrefixReplies []stepRef       // answer-card range index for the cached prefix
@@ -478,7 +496,7 @@ func New(cl *client.Client, opts Options) *Model {
 	th := newTheme()
 
 	ta := textarea.New()
-	ta.Placeholder = "Ask odek to build, fix, explore… (⏎ send · ⇧⏎ newline · ↑ scroll · ^P history)"
+	ta.Placeholder = "Ask odek anything… (/ commands · @ files)"
 	// No per-line prompt glyphs: the rounded box frames the composer, and
 	// bubbles repeats the prompt on every row — a stacked ❯❯❯ reads as noise.
 	ta.Prompt = " "
@@ -500,7 +518,7 @@ func New(cl *client.Client, opts Options) *Model {
 		Frames: []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"},
 		FPS:    time.Second / 12,
 	}
-	if !motionEnabled {
+	if !motionEnabled || opts.ReduceMotion {
 		sp.Spinner = spinner.Spinner{Frames: []string{"⠿"}, FPS: time.Second}
 	}
 	sp.Style = th.spinner
@@ -535,7 +553,11 @@ func New(cl *client.Client, opts Options) *Model {
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(textarea.Blink, m.sp.Tick, listen(m.events),
+	var blink tea.Cmd
+	if motionEnabled && !m.reduceMotion {
+		blink = textarea.Blink
+	}
+	return tea.Batch(blink, m.sp.Tick, listen(m.events),
 		m.fetchModels(), m.fetchLimits(), m.fetchThinkingSeed(), m.checkUpdate(),
 		m.armHeartbeat(), enableShiftEnterCmd, m.resumeLast(), m.protocolNote())
 }
@@ -940,10 +962,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.noticeSweep()
 	}
 
-	// Forward anything else to the focused input.
+	// Forward anything else to the focused input. Skip syncComposer on pure
+	// cursor blink ticks: blinking never changes draft height.
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
-	m.syncComposer()
+	if _, isBlink := msg.(cursor.BlinkMsg); !isBlink {
+		m.syncComposer()
+	}
 	return m, cmd
 }
 
@@ -1158,11 +1183,24 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.refresh()
 		return m, cmd
+	case "alt+e":
+		// Keyboard entry into transcript inspect mode (step/reasoning/draft).
+		if m.validInspect() {
+			m.clearInspect()
+			return m, nil
+		}
+		m.moveInspect(true)
+		if !m.validInspect() {
+			return m, m.transientNoteCmd("no tool steps or reasoning to inspect")
+		}
+		return m, nil
 	case "ctrl+p":
 		// Prompt-history recall lives on this dedicated readline-style
 		// binding so bare ↑/↓ are free to scroll the transcript — the far
-		// more frequent intent while the input holds focus.
-		if m.ta.Line() == 0 && (m.histNav || m.ta.Value() == "") {
+		// more frequent intent while the input holds focus. Allowed on line 0
+		// even with an in-progress single-line draft so histDraft can stash
+		// and restore it on ^N.
+		if m.ta.Line() == 0 && (m.histNav || m.ta.LineCount() <= 1) {
 			m.historyPrev()
 			return m, nil
 		}
@@ -1177,11 +1215,13 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if msg.String() == "up" && m.ta.Line() == 0 {
 			var cmd tea.Cmd
 			m.vp, cmd = m.vp.Update(msg)
+			m.syncPinnedLayout()
 			return m, cmd
 		}
 		if msg.String() == "down" && m.ta.Line() == m.ta.LineCount()-1 {
 			var cmd tea.Cmd
 			m.vp, cmd = m.vp.Update(msg)
+			m.syncPinnedLayout()
 			return m, cmd
 		}
 	case "ctrl+y":
@@ -1196,12 +1236,20 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "alt+m":
 		return m, m.markCopySpan()
 	case "alt+r":
+		// While disconnected, alt+r retries without wiping the user's draft.
+		if m.disconn && m.opts.Reconnect != nil {
+			m.status = "reconnecting…"
+			note := m.transientNoteCmd("retrying connection…")
+			m.refresh()
+			return m, tea.Batch(m.scheduleReconnect(0), note)
+		}
 		// Re-send the last prompt — a chord, so typing an r is never hijacked.
 		return m, m.retryLast()
 	case "ctrl+g":
 		// Jump to the latest output. A ctrl binding, so typing a capital G
 		// (even as the first character of a prompt) is never hijacked.
 		m.vp.GotoBottom()
+		m.syncPinnedLayout()
 		return m, nil
 	case "alt+up":
 		// Turn-to-turn navigation on arrow chords — never characters, so
@@ -1224,18 +1272,26 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// cursor-movement meaning inside a draft keeps working.
 		if m.ta.Value() == "" {
 			m.vp.GotoBottom()
+			m.syncPinnedLayout()
 			return m, nil
 		}
 	case "pgup", "pgdown", "ctrl+d":
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
-		m.relayout()
+		m.syncPinnedLayout()
 		return m, cmd
 	}
 
 	// Normal typing — update the input, then re-evaluate @-completion.
+	prevVal := m.ta.Value()
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
+	if m.ta.Value() != prevVal {
+		// Editing a recalled prompt detaches history navigation so ^N never
+		// silently overwrites the user's edits.
+		m.histNav = false
+		m.histDraft = ""
+	}
 	m.syncComposer()
 	return m, tea.Batch(cmd, m.syncAC(), m.schedulePersist())
 }
@@ -1261,10 +1317,12 @@ func (m *Model) clearConversation() tea.Cmd {
 	m.msgs = nil
 	m.curIdx = -1
 	m.resetMsgBlocks()
+	m.convPrefixSlice = nil
 	m.convPrefixRefs = nil
 	m.convPrefixTurn = nil
 	m.convPrefixReplies = nil
 	m.convPrefixMsgs = nil
+	m.vpPrefixGen = -1
 	m.find = findState{} // nothing left to search
 	m.copyMark = copySpan{}
 	m.stepLineIndex = nil
@@ -1562,7 +1620,7 @@ func (m *Model) resize(w, h int) tea.Cmd {
 	m.width, m.height = w, h
 
 	if !m.ready {
-		m.vp = viewport.New(w, 3)
+		m.vp = newTranscriptVP(w, 3)
 		m.ready = true
 	}
 	m.ta.SetWidth(w - 4)
@@ -1575,7 +1633,9 @@ func (m *Model) resize(w, h int) tea.Cmd {
 	}
 	m.relayout()
 
-	wrap := w - 6
+	// Cap Glamour's prose measure on ultrawide monitors (~108 cols) for
+	// comfortable reading rhythm while keeping narrow terminals full-width.
+	wrap := min(w-6, 108)
 	if wrap < 20 {
 		wrap = 20
 	}
@@ -1588,7 +1648,7 @@ func (m *Model) resize(w, h int) tea.Cmd {
 		// render was never produced (finalized after the last resize)
 		// still needs its glamour pass once.
 		for i := range m.msgs {
-			if m.msgs[i].role != roleAsst || m.msgs[i].raw || m.msgs[i].streaming || m.msgs[i].rendered != "" {
+			if m.msgs[i].role != roleAsst || m.msgs[i].raw || m.msgs[i].streaming || m.msgs[i].rendered != "" || msgHasTimelineReplies(m.msgs[i]) {
 				continue
 			}
 			m.msgs[i].rendered = m.render(m.msgs[i].content)
@@ -1599,6 +1659,7 @@ func (m *Model) resize(w, h int) tea.Cmd {
 	m.glamWrap = wrap
 	if r, err := glamour.NewTermRenderer(
 		glamour.WithStyles(answerGlamourStyle()),
+		glamour.WithColorProfile(lipgloss.ColorProfile()),
 		glamour.WithWordWrap(wrap),
 	); err == nil {
 		m.glam = r
@@ -1613,15 +1674,23 @@ func (m *Model) resize(w, h int) tea.Cmd {
 				for j := range m.msgs[i].items {
 					if m.msgs[i].items[j].reply && strings.TrimSpace(m.msgs[i].items[j].text) != "" {
 						m.msgs[i].items[j].rendered = m.render(m.msgs[i].items[j].text)
+						m.msgs[i].items[j].renderedLen = len(m.msgs[i].items[j].text)
 					}
 				}
 				continue
 			}
-			m.msgs[i].rendered = m.render(m.msgs[i].content)
+			hasItems := false
 			for j := range m.msgs[i].items {
 				if m.msgs[i].items[j].reply {
+					hasItems = true
 					m.msgs[i].items[j].rendered = m.render(m.msgs[i].items[j].text)
+					m.msgs[i].items[j].renderedLen = len(m.msgs[i].items[j].text)
 				}
+			}
+			if !hasItems {
+				m.msgs[i].rendered = m.render(m.msgs[i].content)
+			} else {
+				m.msgs[i].rendered = ""
 			}
 		}
 	}
@@ -1635,23 +1704,27 @@ func (m *Model) relayout() {
 	if !m.ready {
 		return
 	}
-	sheet := m.drawerLayoutBudget()
-	vpH := m.height - headerHeight - footerHeight - m.inputAreaHeight() - sheet
+	wasBottom := m.vp.AtBottom()
+	inputH := m.inputAreaHeight()
+	sheet := m.drawerLayoutBudgetWith(inputH)
+	vpH := m.height - headerHeight - footerHeight - inputH - sheet
 	// Degradation ladder, step 1: when the layout doesn't fit, give the
 	// transcript rows back by shrinking the composer first — a one-visible-
 	// row terminal beats a View that never fits.
 	if vpH < 1 && m.ta.Height() > 1 {
 		over := 1 - vpH
 		m.ta.SetHeight(max(1, m.ta.Height()-over))
-		sheet = m.drawerLayoutBudget()
-		vpH = m.height - headerHeight - footerHeight - m.inputAreaHeight() - sheet
+		inputH = m.inputAreaHeight()
+		sheet = m.drawerLayoutBudgetWith(inputH)
+		vpH = m.height - headerHeight - footerHeight - inputH - sheet
 	}
 	// Ladder, restore: with room again the composer returns to its
 	// content-fitted height (syncComposer's bounds — not the old fixed 3).
 	if vpH >= 4 && m.ta.Height() < m.desiredComposerHeight() {
 		m.ta.SetHeight(m.desiredComposerHeight())
-		sheet = m.drawerLayoutBudget()
-		vpH = m.height - headerHeight - footerHeight - m.inputAreaHeight() - sheet
+		inputH = m.inputAreaHeight()
+		sheet = m.drawerLayoutBudgetWith(inputH)
+		vpH = m.height - headerHeight - footerHeight - inputH - sheet
 	}
 	// Floor of 1, not 3: below the old floor the View was guaranteed taller
 	// than the terminal (permanent scroll-jitter in alt-screen).
@@ -1660,18 +1733,32 @@ func (m *Model) relayout() {
 	}
 	m.vp.Width = m.width
 	m.vp.Height = vpH
-	// Shrinking the viewport can itself reveal the new-output shelf. Settle
-	// that dependent row before drawing so the footer stays inside the screen.
-	for attempt := 0; attempt < 2; attempt++ {
-		room := m.height - headerHeight - footerHeight - m.inputAreaHeight() - m.drawerLayoutBudget()
-		if room < 1 && m.ta.Height() > 1 {
-			m.ta.SetHeight(max(1, m.ta.Height()-(1-room)))
-			room = m.height - headerHeight - footerHeight - m.inputAreaHeight() - m.drawerLayoutBudget()
+	if wasBottom {
+		m.vp.GotoBottom()
+	} else {
+		m.vp.clampOffset()
+	}
+	// Re-check once in case AtBottom() flipped (e.g. pinnedNotice appeared/vanished).
+	if newInputH := m.inputAreaHeight(); newInputH != inputH {
+		newSheet := m.drawerLayoutBudgetWith(newInputH)
+		m.vp.Height = max(1, m.height-headerHeight-footerHeight-newInputH-newSheet)
+		if wasBottom {
+			m.vp.GotoBottom()
+		} else {
+			m.vp.clampOffset()
 		}
-		if max(1, room) == m.vp.Height {
-			break
-		}
-		m.vp.Height = max(1, room)
+	}
+	m.lastPinnedNotice = m.pinnedNotice() != ""
+}
+
+// syncPinnedLayout keeps vp.Height in lockstep with pinnedNotice() whenever
+// notices are added/pruned or viewport scrolling flips AtBottom().
+func (m *Model) syncPinnedLayout() {
+	if !m.ready {
+		return
+	}
+	if (m.pinnedNotice() != "") != m.lastPinnedNotice {
+		m.relayout()
 	}
 }
 
@@ -1699,11 +1786,14 @@ func (m *Model) inputAreaHeight() int {
 	if m.pal.open {
 		h += m.palHeight()
 	}
-	if m.ac.open && !m.pal.open {
-		h += m.ac.height()
+	if m.ac.open && !m.pal.open && !m.find.open {
+		h += m.acHeight()
 	}
 	if m.find.open && !m.pal.open {
 		h++ // the one-row search strip above the input box
+	}
+	if m.pinnedNotice() != "" {
+		h++ // fixed notice toast when scrolled up
 	}
 	h += m.shelfHeight()
 	h += m.queueStripHeight()
@@ -1930,9 +2020,19 @@ func (m *Model) cycleAgentFocus() bool {
 	return false
 }
 
-// toggleCollapseLast folds/unfolds the most recent assistant turn card — the
-// one the reader is most likely looking at.
+// toggleCollapseLast folds/unfolds the focused assistant turn (or the most
+// recent assistant turn when no focus is parked).
 func (m *Model) toggleCollapseLast() {
+	if m.focusIdx >= 0 && m.focusIdx < len(m.msgs) {
+		msg := m.msgs[m.focusIdx]
+		if msg.role == roleAsst && !msg.raw && !msg.streaming &&
+			(len(msg.steps) > 0 || strings.TrimSpace(msg.content) != "" || strings.TrimSpace(msg.thinking) != "") {
+			m.msgs[m.focusIdx].collapsed = !m.msgs[m.focusIdx].collapsed
+			m.invalidateMsgBlock(m.focusIdx)
+			m.refresh()
+			return
+		}
+	}
 	for i := len(m.msgs) - 1; i >= 0; i-- {
 		msg := m.msgs[i]
 		if msg.role != roleAsst || msg.raw || msg.streaming {
@@ -1998,6 +2098,8 @@ func (m *Model) jumpTurn(next bool) tea.Cmd {
 			}
 		}
 		if target < 0 {
+			last := m.turnLineIndex[len(m.turnLineIndex)-1]
+			m.focusTurnAt(last.line)
 			return m.transientNoteCmd("already at the last turn")
 		}
 	} else {
@@ -2009,18 +2111,21 @@ func (m *Model) jumpTurn(next bool) tea.Cmd {
 		}
 		if target < 0 {
 			m.vp.GotoTop()
+			m.syncPinnedLayout()
 			m.focusTurnAt(m.turnLineIndex[0].line)
 			return m.transientNoteCmd(fmt.Sprintf("turn 1/%d", len(m.turnLineIndex)))
 		}
 	}
+	headLine := target
 	if target > 0 {
 		target-- // land with one line of context above the head
 	}
 	m.vp.SetYOffset(target)
-	m.focusTurnAt(target + 1) // the head line we landed under
+	m.syncPinnedLayout()
+	m.focusTurnAt(headLine)
 	m.refresh()
 	for i, r := range m.turnLineIndex {
-		if r.line == target+1 { // key off the landed line, not prior focus state
+		if r.line == headLine { // key off the landed head line, not prior focus state
 			return m.transientNoteCmd(fmt.Sprintf("turn %d/%d — alt+y copies this reply", i+1, len(m.turnLineIndex)))
 		}
 	}
@@ -2055,10 +2160,9 @@ func (m *Model) scrollToMessage(msgIdx int) {
 
 // turnAtLine maps a viewport content line to a turn head (stepIdx -1).
 func (m *Model) turnAtLine(line int) (msgIdx int, ok bool) {
-	for _, r := range m.turnLineIndex {
-		if r.line == line {
-			return r.msgIdx, true
-		}
+	i := sort.Search(len(m.turnLineIndex), func(i int) bool { return m.turnLineIndex[i].line >= line })
+	if i < len(m.turnLineIndex) && m.turnLineIndex[i].line == line {
+		return m.turnLineIndex[i].msgIdx, true
 	}
 	return 0, false
 }
@@ -2067,7 +2171,10 @@ func (m *Model) turnAtLine(line int) (msgIdx int, ok bool) {
 // collapsed turn's summary). The card's full height is the hit box so a
 // click anywhere on the raised reply copies it.
 func (m *Model) replyAtLine(line int) (msgIdx int, ok bool) {
-	for _, r := range m.replyLineIndex {
+	// Find the last reply whose start line <= line.
+	i := sort.Search(len(m.replyLineIndex), func(i int) bool { return m.replyLineIndex[i].line > line }) - 1
+	if i >= 0 {
+		r := m.replyLineIndex[i]
 		end := r.end
 		if end < r.line {
 			end = r.line
@@ -2083,12 +2190,10 @@ func (m *Model) replyAtLine(line int) (msgIdx int, ok bool) {
 // matching only the step's own header line (the chevron row) — a click on
 // detail lines or prose below a step must not toggle it.
 func (m *Model) stepAtLine(line int) (msgIdx, stepIdx int, ok bool) {
-	for i := range m.stepLineIndex {
+	i := sort.Search(len(m.stepLineIndex), func(i int) bool { return m.stepLineIndex[i].line >= line })
+	for ; i < len(m.stepLineIndex) && m.stepLineIndex[i].line == line; i++ {
 		r := m.stepLineIndex[i]
-		if r.line > line {
-			break
-		}
-		if r.line == line && r.x1 <= r.x0 && r.stepIdx >= 0 {
+		if r.x1 <= r.x0 && r.stepIdx >= 0 {
 			return r.msgIdx, r.stepIdx, true
 		}
 	}
@@ -2096,9 +2201,10 @@ func (m *Model) stepAtLine(line int) (msgIdx, stepIdx int, ok bool) {
 }
 
 func (m *Model) chipAt(line, x int) (msgIdx, stepIdx, agentIdx int, ok bool) {
-	for i := range m.stepLineIndex {
+	i := sort.Search(len(m.stepLineIndex), func(i int) bool { return m.stepLineIndex[i].line >= line })
+	for ; i < len(m.stepLineIndex) && m.stepLineIndex[i].line == line; i++ {
 		r := m.stepLineIndex[i]
-		if r.line != line || r.x1 <= r.x0 {
+		if r.x1 <= r.x0 {
 			continue
 		}
 		if x >= r.x0 && x < r.x1 {

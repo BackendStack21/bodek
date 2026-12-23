@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/BackendStack21/bodek/internal/client"
 )
@@ -340,14 +341,26 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "up", "ctrl+p", "k":
 			if m.detailScroll > 0 {
 				m.detailScroll--
-				m.refresh()
 			}
 			return m, nil
 		case "down", "ctrl+n", "j":
 			if m.detailScroll < m.detailMaxScroll() {
 				m.detailScroll++
-				m.refresh()
 			}
+			return m, nil
+		case "pgup", "ctrl+u":
+			step := max(m.panelHeight()-5, 1)
+			m.detailScroll = max(m.detailScroll-step, 0)
+			return m, nil
+		case "pgdown", "ctrl+d":
+			step := max(m.panelHeight()-5, 1)
+			m.detailScroll = min(m.detailScroll+step, m.detailMaxScroll())
+			return m, nil
+		case "home":
+			m.detailScroll = 0
+			return m, nil
+		case "end", "ctrl+g":
+			m.detailScroll = m.detailMaxScroll()
 			return m, nil
 		case "p":
 			if m.panel == panelSkills {
@@ -408,13 +421,31 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up", "ctrl+p", "k":
 		if m.panelSel > 0 {
 			m.panelSel--
-			m.refresh()
 		}
 		return m, nil
 	case "down", "ctrl+n", "j":
 		if m.panelSel < m.panelLen()-1 {
 			m.panelSel++
-			m.refresh()
+		}
+		return m, nil
+	case "pgup", "ctrl+u":
+		if n := m.panelLen(); n > 0 {
+			step := max(m.panelHeight()-4, 1)
+			m.panelSel = max(m.panelSel-step, 0)
+		}
+		return m, nil
+	case "pgdown", "ctrl+d":
+		if n := m.panelLen(); n > 0 {
+			step := max(m.panelHeight()-4, 1)
+			m.panelSel = min(m.panelSel+step, n-1)
+		}
+		return m, nil
+	case "home":
+		m.panelSel = 0
+		return m, nil
+	case "end", "ctrl+g":
+		if n := m.panelLen(); n > 0 {
+			m.panelSel = n - 1
 		}
 		return m, nil
 	case "h", "left":
@@ -467,6 +498,13 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.panel == panelSessions {
+			if msg.String() == "x" && m.sessQuery != "" {
+				// One-key search clear (matches /events filter clear).
+				m.sessQuery = ""
+				m.panelSel = 0
+				m.panelMsg = "loading sessions…"
+				return m, m.fetchSessionsPage("", 0, false)
+			}
 			if m.panelSel < len(m.sessions) {
 				return m, m.armConfirm(confirmSessionDelete, "session "+shortID(m.sessions[m.panelSel].ID))
 			}
@@ -545,6 +583,9 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.panel == panelRuns {
 			// Drill into the highlighted run's event trail.
 			return m, m.drillIntoRunEvents()
+		}
+		if m.panel == panelQueue {
+			return m, m.queueEditAt(m.panelSel)
 		}
 	case "E":
 		if m.panel == panelSessions {
@@ -648,22 +689,28 @@ func (m *Model) handlePanelEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.confirmShutdown()
 		}
 		return m, nil
-	case "backspace":
+	case "backspace", "ctrl+h":
 		if r := []rune(m.panelDraft); len(r) > 0 {
 			m.panelDraft = string(r[:len(r)-1])
 		}
-		m.refresh()
+		return m, nil
+	case "ctrl+w":
+		if m.panelDraft != "" {
+			m.panelDraft = trimLastWord(m.panelDraft)
+		}
+		return m, nil
+	case "ctrl+u":
+		m.panelDraft = ""
 		return m, nil
 	case "space":
 		m.panelDraft += " "
-		m.refresh()
 		return m, nil
 	default:
-		// Single printable runes only — ctrl/alt combos must not splice
-		// escape bytes into the draft.
-		if s := msg.String(); len([]rune(s)) == 1 {
-			m.panelDraft += s
-			m.refresh()
+		// Accept typed runes and pastes, minus sentinels and control characters.
+		if msg.Type == tea.KeyRunes && !msg.Alt && !isKeySentinel(msg.String()) {
+			if q := strings.Map(dropControl, string(msg.Runes)); q != "" {
+				m.panelDraft += q
+			}
 		}
 		return m, nil
 	}
@@ -674,9 +721,9 @@ func (m *Model) panelLen() int {
 	case panelSessions:
 		return len(m.sessions)
 	case panelModels:
-		return len(m.modelEntries())
+		return len(m.models)
 	case panelThinking:
-		return len(m.thinkingEntries())
+		return len(thinkingLevels) + 1
 	case panelRuns:
 		return len(m.runs)
 	case panelEvents:
@@ -1445,13 +1492,27 @@ func (m *Model) renderPanel(w, h int) string {
 		}
 	}
 
+	inner := max(1, boxInner(w))
 	header := th.acTitle.Render(title)
 	if drawerPanel(m.panel) {
-		header += m.tabBar(w - 4 - lipgloss.Width(title))
+		// When the tab bar shows the active tab name inline (full or sliding
+		// window), drop the redundant tab name from the left title and keep
+		// only the glyph + any contextual badge so the active tab is never
+		// repeated twice on one header line.
+		iconOnly := title
+		if sp := strings.IndexByte(title, ' '); sp > 0 && m.panel != panelPlan && m.panel != panelEvents {
+			iconOnly = title[:sp]
+		}
+		if tabsStr, inline := m.tabBarFit(inner - lipgloss.Width(iconOnly)); inline {
+			header = th.acTitle.Render(iconOnly) + tabsStr
+		} else if compact, _ := m.tabBarFit(inner - lipgloss.Width(title)); compact != "" {
+			header += compact
+		}
 	}
 	if m.panel == panelSessions && m.sessQuery != "" {
 		header += th.acDetail.Render("  /" + m.sessQuery)
 	}
+	header = ansi.Truncate(header, inner, "…")
 	body := header
 	if m.panelEdit != panelEditNone {
 		// The live draft line doubles as the panel's status while editing.
@@ -1503,6 +1564,10 @@ func (m *Model) renderPanel(w, h int) string {
 		win := lines
 		if len(lines) > visible {
 			win = lines[m.detailScroll : m.detailScroll+visible]
+			pos := fmt.Sprintf("  lines %d–%d/%d", m.detailScroll+1, m.detailScroll+visible, len(lines))
+			if lipgloss.Width(header)+len(pos) <= boxInner(w) {
+				body = header + th.acDim.Render(pos) + strings.TrimPrefix(body, header)
+			}
 		}
 		body += "\n" + strings.Join(win, "\n")
 	} else if len(rows) > 0 {
@@ -1514,12 +1579,58 @@ func (m *Model) renderPanel(w, h int) string {
 			if m.panel == panelSkills {
 				sel = m.skillSelRow() // description lines shift visual rows
 			}
+			if len(rows) > visible {
+				pos := fmt.Sprintf("  %d/%d", min(m.panelSel+1, max(m.panelLen(), 1)), max(m.panelLen(), len(rows)))
+				if lipgloss.Width(header)+len(pos) <= boxInner(w) {
+					body = header + th.acDim.Render(pos) + strings.TrimPrefix(body, header)
+				}
+			}
 			body += "\n" + strings.Join(windowRows(rows, sel, visible), "\n")
 		}
 	}
 
 	// acBox is exactly the rounded brand box this panel used to hand-build.
 	return th.acBox.Width(boxWidth(w)).Height(h - 2).Render(body)
+}
+
+// drawerRow renders a uniform single-line drawer item: styled › chevron on
+// selection, label capped safely above a minimum floor, and metadata capped
+// to <=45% width and right-aligned so narrow terminals never collapse labels.
+func (m *Model) drawerRow(sel bool, label, meta string, w int) string {
+	th := m.th
+	if w < 1 {
+		return ""
+	}
+	if w < 3 {
+		lab := truncate(label, w)
+		if sel {
+			return th.acSel.Render(lab)
+		}
+		return th.acItem.Render(lab)
+	}
+	metaW := 0
+	metaStr := ""
+	if meta != "" && w >= 16 {
+		maxMeta := max(w*45/100, 8)
+		if w-2-maxMeta < 12 {
+			maxMeta = max(w-14, 0)
+		}
+		if maxMeta > 0 {
+			metaStr = truncate(meta, maxMeta)
+			metaW = lipgloss.Width(metaStr) + 2
+		}
+	}
+	labelBudget := max(w-2-metaW, 1)
+	lab := truncate(label, labelBudget)
+	prefix, styledLab := "  ", th.acItem.Render(lab)
+	if sel {
+		prefix, styledLab = th.acSel.Render("› "), th.acSel.Render(lab)
+	}
+	if metaStr == "" {
+		return prefix + styledLab
+	}
+	gap := max(w-2-lipgloss.Width(lab)-lipgloss.Width(metaStr), 2)
+	return prefix + styledLab + strings.Repeat(" ", gap) + th.acDetail.Render(metaStr)
 }
 
 func (m *Model) sessionRows(w int) []string {
@@ -1535,19 +1646,16 @@ func (m *Model) sessionRows(w int) []string {
 			meta += fmt.Sprintf(" · ⇥%s ↦%s", human(int(s.InputTokens)), human(int(s.OutputTokens)))
 		}
 		if s.Pinned {
-			task = "📌 " + task
+			task = "★ " + task
 		}
-		budget := w - 2
-		task = truncate(collapse(task), budget-lipgloss.Width(meta))
-		prefix, label := "  ", th.acItem.Render(task)
-		if i == m.panelSel {
-			if m.confirm == confirmSessionDelete {
-				prefix, label = th.badgeDanger.Render("⚠ "), th.badgeDanger.Render(task)
-			} else {
-				prefix, label = th.acSel.Render("› "), th.acSel.Render(task)
-			}
+		metaText := strings.TrimSpace(meta)
+		if i == m.panelSel && m.confirm == confirmSessionDelete {
+			budget := max(w-2-lipgloss.Width(meta), 8)
+			task = truncate(collapse(task), budget)
+			rows = append(rows, th.badgeDanger.Render("⚠ ")+th.badgeDanger.Render(task)+th.acDetail.Render(meta))
+			continue
 		}
-		rows = append(rows, prefix+label+th.acDetail.Render(meta))
+		rows = append(rows, m.drawerRow(i == m.panelSel, collapse(task), metaText, w))
 	}
 	return rows
 }

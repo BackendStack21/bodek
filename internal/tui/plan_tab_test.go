@@ -59,7 +59,7 @@ func TestPlanTab_OpenerAndRenderedRows(t *testing.T) {
 	out := plain(m.View())
 	for _, want := range []string{
 		"plan", "v7 · 1/4 done · 1 blocked",
-		"✅ p1", "🔄 p2", "⛔ p3", "⬜ p4",
+		"✓ p1", "▸ p2", "! p3", "○ p4",
 		"wire flag parsing", "resolve config precedence",
 	} {
 		if !strings.Contains(out, want) {

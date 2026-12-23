@@ -8,7 +8,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/BackendStack21/bodek/internal/client"
 )
@@ -375,7 +374,7 @@ func (m *Model) planStripLabel() string {
 		s += " · " + truncate(active, 32)
 	}
 	if blocked > 0 {
-		s += fmt.Sprintf(" · ⛔%d", blocked)
+		s += fmt.Sprintf(" · !%d", blocked)
 	}
 	return s
 }
@@ -399,19 +398,20 @@ func (m *Model) syncPlanPanelMsg() {
 	}
 }
 
-// planGlyph maps a step status to its row glyph.
+// planGlyph maps a step status to its single-cell monochrome EMBER glyph
+// (matching renderers.go's expanded plan view).
 func planGlyph(s client.PlanStepStatus) string {
 	switch s {
 	case client.PlanDone:
-		return "✅"
+		return "✓"
 	case client.PlanInProgress:
-		return "🔄"
+		return "▸"
 	case client.PlanBlocked:
-		return "⛔"
+		return "!"
 	case client.PlanPending:
-		return "⬜"
+		return "○"
 	default:
-		return "⬜" // unknown future statuses degrade to pending
+		return "○" // unknown future statuses degrade to pending
 	}
 }
 
@@ -427,7 +427,7 @@ func (m *Model) planStepAt(i int) *client.PlanStep {
 // summary badge ("v7 · 2/4 done · 1 blocked"), styled like the events tab's
 // filter badge so it never participates in row selection.
 func (m *Model) planTitle() string {
-	base := "📋 plan"
+	base := "≡ plan"
 	if !m.planInit || m.planAvail != planAvailable || !m.plan.Found {
 		return base
 	}
@@ -452,8 +452,8 @@ func (m *Model) planTitle() string {
 	return base + m.th.acDetail.Render("  ·  "+badge)
 }
 
-// planRows renders one line per step: glyph, id, truncated title, dim note
-// preview — same shape discipline as eventRows.
+// planRows renders one line per step: glyph, id, truncated title, right-aligned
+// dim note preview — capped so narrow terminals never wrap.
 func (m *Model) planRows(w int) []string {
 	rows := make([]string, 0, len(m.plan.Steps))
 	for i, st := range m.plan.Steps {
@@ -461,20 +461,8 @@ func (m *Model) planRows(w int) []string {
 		if t := collapse(st.Title); t != "" {
 			label += "  " + t
 		}
-		detail := ""
-		if n := collapse(st.Note); n != "" {
-			detail = "  " + n
-		}
-		maxLabel := w - 2 - lipgloss.Width(detail)
-		if maxLabel < 8 {
-			maxLabel = 8
-		}
-		prefix, style := "  ", m.th.acItem
-		if i == m.panelSel {
-			prefix, style = "› ", m.th.acSel
-		}
-		rows = append(rows,
-			style.Render(prefix+truncate(label, maxLabel))+m.th.acDetail.Render(detail))
+		meta := collapse(st.Note)
+		rows = append(rows, m.drawerRow(i == m.panelSel, label, meta, w))
 	}
 	return rows
 }

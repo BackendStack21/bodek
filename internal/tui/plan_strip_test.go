@@ -32,7 +32,7 @@ func TestPlanStrip_VisibilityMatrix(t *testing.T) {
 
 	acceptPlan(m, planFixture())
 	got := m.planStripLabel()
-	for _, want := range []string{"plan 1/4", "wire flag parsing", "⛔1"} {
+	for _, want := range []string{"plan 1/4", "wire flag parsing", "!1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("strip %q missing %q", got, want)
 		}

@@ -121,3 +121,70 @@ func BenchmarkClampLines(b *testing.B) {
 		m.clampLines(s)
 	}
 }
+
+// BenchmarkClampLinesANSI measures clampLines on ANSI-styled lines that fit.
+func BenchmarkClampLinesANSI(b *testing.B) {
+	m := newTestModel()
+	m.resize(100, 30)
+	s := strings.Repeat("\x1b[38;2;200;200;200mstyled line of transcript output\x1b[0m\n", 60)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.clampLines(s)
+	}
+}
+
+// BenchmarkViewFullFrame measures full View() composition across terminal sizes
+// and themes (including canvas painting).
+func BenchmarkViewFullFrame(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		theme palette
+		w, h  int
+	}{
+		{"dark-120x40", emberDark, 120, 40},
+		{"light-120x40", emberLight, 120, 40},
+		{"light-240x60", emberLight, 240, 60},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			m := newTestModel()
+			m.th = themeFrom(tc.theme)
+			m.resize(tc.w, tc.h)
+			m.msgs = benchTranscript(100)
+			m.refresh()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = m.View()
+			}
+		})
+	}
+}
+
+// BenchmarkChromeKeystrokeLongSession measures idle chrome keystrokes (palette
+// navigation) over a 400-turn transcript.
+func BenchmarkChromeKeystrokeLongSession(b *testing.B) {
+	m := newTestModel()
+	m.resize(120, 40)
+	m.msgs = benchTranscript(200)
+	m.refresh()
+	m.Update(key("ctrl+k"))
+	down := key("down")
+	up := key("up")
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if i%2 == 0 {
+			m.Update(down)
+		} else {
+			m.Update(up)
+		}
+	}
+}
+
+// BenchmarkFilterShiftEnter measures the hot message filter path for normal
+// 1-rune typing and mouse/tick messages.
+func BenchmarkFilterShiftEnter(b *testing.B) {
+	k := key("a")
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = FilterShiftEnter(nil, k)
+	}
+}

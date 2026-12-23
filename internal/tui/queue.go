@@ -68,15 +68,18 @@ func (m *Model) queueStripView() string {
 	}
 	th := m.th
 	window := min(len(m.queue), queueStripCap)
-	controls := th.footerSep.Render(" ▲ ▼ ✕")
-	cw := lipgloss.Width(controls)
+	controlsNormal := th.acDetail.Render(" ▲ ▼ ✕")
+	controlsArmed := th.acDetail.Render(" ▲ ▼ ") + th.badgeDanger.Render("✕")
+	cw := lipgloss.Width(controlsNormal)
 	rows := make([]string, 0, window+2)
 	for i := range window {
 		marker, num := "  ", th.footer.Render(fmt.Sprintf("%d ", i+1))
+		controls := controlsNormal
 		if m.qfocus && m.qarm == i {
 			marker = th.footerDanger.Render("! ") // armed for delete
+			controls = controlsArmed
 		} else if m.qfocus && m.qsel == i {
-			marker = "▸ "
+			marker = th.acSel.Render("▸ ")
 		}
 		// collapse first: a queued prompt may span lines, but the strip's
 		// row budget counts one row per prompt — never more.
@@ -141,10 +144,37 @@ func (m *Model) queueMove(i, delta int) {
 	}
 	wasArmed := m.qarm >= 0
 	m.qarm = -1 // the armed row moved — disarm rather than mis-aim the confirm
+	m.persistLocal()
 	if wasArmed {
 		m.relayout()
 	}
 	m.refresh()
+}
+
+// queueEditAt pulls the i-th queued prompt back into the composer for editing.
+// Refuses when the composer already holds a draft so nothing is overwritten.
+func (m *Model) queueEditAt(i int) tea.Cmd {
+	if i < 0 || i >= len(m.queue) {
+		return nil
+	}
+	if strings.TrimSpace(m.ta.Value()) != "" {
+		return m.transientNoteCmd("clear or send draft before editing a queued item")
+	}
+	prompt := m.queue[i]
+	m.queue = append(m.queue[:i], m.queue[i+1:]...)
+	m.qarm = -1
+	m.qsel = clampSel(m.qsel, len(m.queue))
+	if m.panel == panelQueue {
+		m.closePanel()
+	}
+	m.qfocus = false
+	m.ta.SetValue(prompt)
+	m.ta.CursorEnd()
+	m.syncComposer()
+	m.persistLocal()
+	m.relayout()
+	m.refresh()
+	return nil
 }
 
 // unstyle drops SGR escape sequences so glyph columns can be located on the
@@ -261,6 +291,8 @@ func (m *Model) queueStripKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.queueMove(m.qsel, -1)
 	case "right", "l":
 		m.queueMove(m.qsel, 1)
+	case "e":
+		return m, m.queueEditAt(m.qsel)
 	case "d":
 		// Two-step delete, like every destructive action here: the first
 		// press arms the row (marked ! on the strip), y — or a second d —
@@ -311,13 +343,8 @@ func (m *Model) queuePanelRows(w int) []string {
 	th := m.th
 	rows := make([]string, 0, len(m.queue))
 	for i, q := range m.queue {
-		num := th.footer.Render(fmt.Sprintf("%d. ", i+1))
-		lab := truncate(collapse(q), max(1, w-2-lipgloss.Width(num)))
-		prefix, body := "  ", th.acItem.Render(lab)
-		if i == m.panelSel {
-			prefix, body = "› ", th.acSel.Render(lab)
-		}
-		rows = append(rows, prefix+num+body)
+		label := fmt.Sprintf("%d. %s", i+1, collapse(q))
+		rows = append(rows, m.drawerRow(i == m.panelSel, label, "", w))
 	}
 	if len(rows) == 0 {
 		rows = append(rows, th.acDim.Render("queue is empty — ⏎ mid-turn queues a prompt here"))

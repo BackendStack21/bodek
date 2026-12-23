@@ -6,7 +6,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/BackendStack21/bodek/internal/client"
 )
@@ -360,17 +359,12 @@ func (m *Model) jobRowsRender(w int) []string {
 	th := m.th
 	rows := make([]string, 0, len(m.jobs))
 	for i, j := range m.jobs {
-		detail := fmt.Sprintf("  %s · %s", collapse(j.Status), fmtRuntime(j.RuntimeS))
+		meta := fmt.Sprintf("%s · %s", collapse(j.Status), fmtRuntime(j.RuntimeS))
 		if j.ExitCode != nil {
-			detail += fmt.Sprintf(" · exit %d", *j.ExitCode)
+			meta += fmt.Sprintf(" · exit %d", *j.ExitCode)
 		}
-		budget := w - 2 - lipgloss.Width(detail)
 		label := jobStatusGlyph(j.Status) + " " + collapse(j.ID) + " · " + collapse(j.Command)
-		prefix, lab := "  ", th.acItem.Render(truncate(label, budget))
-		if i == m.panelSel {
-			prefix, lab = "› ", th.acSel.Render(truncate(label, budget))
-		}
-		rows = append(rows, prefix+lab+th.acDim.Render(detail))
+		rows = append(rows, m.drawerRow(i == m.panelSel, label, meta, w))
 	}
 	if len(rows) == 0 {
 		rows = append(rows, th.acDim.Render("no background jobs — the agent starts them with bg_start"))

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -20,7 +21,10 @@ func (m *Model) handleClarifyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "enter":
-		return m, m.sendClarifyAnswer()
+		if cmd := m.sendClarifyAnswer(); cmd != nil {
+			return m, cmd
+		}
+		return m, m.noticeSweep()
 	case "esc":
 		// The card is not dismissable (odek is waiting). ESC while a turn
 		// is running arms cancel — the same two-step gate as a bare composer.
@@ -31,6 +35,12 @@ func (m *Model) handleClarifyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "backspace", "delete", "ctrl+h":
 		m.backspaceClarify()
 		return m, nil
+	case "ctrl+w":
+		if m.clarifyBuf != "" {
+			m.clarifyBuf = trimLastWord(m.clarifyBuf)
+			m.relayout()
+		}
+		return m, nil
 	case "ctrl+c":
 		return m, m.armConfirm(confirmQuit, "bodek")
 	case "shift+enter", "ctrl+enter", "alt+enter", "ctrl+j":
@@ -39,9 +49,11 @@ func (m *Model) handleClarifyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "pgup", "pgdown", "ctrl+u", "ctrl+d":
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
+		m.syncPinnedLayout()
 		return m, cmd
 	case "ctrl+g":
 		m.vp.GotoBottom()
+		m.syncPinnedLayout()
 		return m, nil
 	case "alt+pgup", "alt+pgdown":
 		// Page a question taller than the card (clamped in clarifyBody).
@@ -101,6 +113,8 @@ func (m *Model) sendClarifyAnswer() tea.Cmd {
 	}
 	answer := strings.TrimSpace(m.clarifyBuf)
 	if answer == "" {
+		m.pushNote("type an answer first", time.Now().Add(noticeTTL))
+		m.refresh()
 		return nil
 	}
 	id := m.clarify.ID
@@ -118,7 +132,10 @@ func (m *Model) sendClarifyAnswer() tea.Cmd {
 }
 
 func (m *Model) clarifyPanel() string {
-	return m.th.apprBox.Width(m.cardWidth()).Render(m.clarifyBody())
+	if m.height < 16 {
+		return m.clarifyBody()
+	}
+	return m.th.acBox.Width(m.cardWidth()).Render(m.clarifyBody())
 }
 
 func (m *Model) clarifyBody() string {
@@ -144,22 +161,45 @@ func (m *Model) clarifyBody() string {
 	if pager != "" {
 		shown++
 	}
-	answer := wrapCells("answer: "+sanitize(m.clarifyBuf), budget)
+	answer := wrapCells("answer: "+sanitize(m.clarifyBuf)+"▏", budget)
+	clippedEarlier := 0
 	if capn := m.clarifyAnswerCap(shown); len(answer) > capn {
+		clippedEarlier = len(answer) - capn
 		answer = answer[len(answer)-capn:]
+		if capn >= 2 {
+			answer[0] = fmt.Sprintf("… +%d earlier lines", clippedEarlier+1)
+		}
 	}
-	lines := []string{th.apprHead.Render("❓ question from the agent")}
+	lines := []string{th.acTitle.Render("◈ question from odek")}
 	for _, ln := range question {
 		lines = append(lines, th.apprBody.Render(ln))
 	}
 	if pager != "" {
-		lines = append(lines, th.apprBody.Render(truncate(pager, budget)))
+		lines = append(lines, th.acDetail.Render(truncate(pager, budget)))
 	}
-	for _, ln := range answer {
-		lines = append(lines, th.apprKey.Render(ln))
+	for i, ln := range answer {
+		if i == 0 && clippedEarlier > 0 && len(answer) >= 2 {
+			lines = append(lines, th.acDim.Render(truncate(ln, budget)))
+			continue
+		}
+		if i == 0 && strings.HasPrefix(ln, "answer: ") {
+			rest := strings.TrimPrefix(ln, "answer: ")
+			if strings.HasSuffix(rest, "▏") {
+				rest = strings.TrimSuffix(rest, "▏")
+				lines = append(lines, th.statsLabel.Render("answer: ")+th.inputText.Render(rest)+th.acSel.Render("▏"))
+			} else {
+				lines = append(lines, th.statsLabel.Render("answer: ")+th.inputText.Render(rest))
+			}
+			continue
+		}
+		if strings.HasSuffix(ln, "▏") {
+			lines = append(lines, th.inputText.Render(strings.TrimSuffix(ln, "▏"))+th.acSel.Render("▏"))
+		} else {
+			lines = append(lines, th.inputText.Render(ln))
+		}
 	}
 	// One row, as the budgets count it — a wrapped hint overflowed at 40 cols.
-	lines = append(lines, th.apprBody.Render(truncate("enter send · ⇧⏎ newline · type to answer", budget)))
+	lines = append(lines, th.footer.Render(truncate("enter send · ⇧⏎ newline · ^W del word", budget)))
 	return strings.Join(lines, "\n")
 }
 

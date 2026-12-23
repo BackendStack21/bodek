@@ -208,13 +208,13 @@ func renderNumbered(s string, width int, th theme) []string {
 	out := make([]string, 0, len(lines))
 	numW := len(fmt.Sprintf("%d", len(lines)))
 	for i, ln := range lines {
+		numStr := th.acDetail.Render(fmt.Sprintf("  %*d ", numW, i+1)) + th.stepTree.Render("│")
 		if strings.TrimSpace(ln) == "" {
-			out = append(out, th.stepTree.Render(fmt.Sprintf("  %*d │", numW, i+1)))
+			out = append(out, numStr)
 			continue
 		}
-		num := th.stepTree.Render(fmt.Sprintf("  %*d │", numW, i+1))
 		body := truncate(strings.TrimRight(ln, " \t"), w-numW-5)
-		out = append(out, num+" "+th.stepRes.Render(body))
+		out = append(out, numStr+" "+th.stepRes.Render(body))
 	}
 	return out
 }
